@@ -242,6 +242,7 @@ function showView(name) {
   $("btnNew").classList.toggle("hidden", name === "thread");
   $("btnFind")?.classList.toggle("hidden", name !== "thread");
   if (name !== "thread") hideFind();
+  if (name === "roster") placeUsageCard();
   setStreamFocus(false);
   state._chromeAcc = 0;
   state._chromeDir = 0;
@@ -1155,7 +1156,9 @@ function threadChromeLocked() {
     const el = $(id);
     return !!(el && !el.classList.contains("hidden"));
   };
-  return open("planBar") || open("permBox") || open("planSheet") || open("slashList") || open("atList") || open("histList");
+  // Next/prev live in this bar and blur #findQ. scrollIntoView then looks
+  // like a user scroll and would hide the bar, header, and composer.
+  return open("findBar") || open("planBar") || open("permBox") || open("planSheet") || open("slashList") || open("atList") || open("histList");
 }
 function streamChromeHeight() {
   const app = document.getElementById("app");
@@ -3171,6 +3174,9 @@ function placeUsageCard() {
     view.style.paddingBottom = "";
     return;
   }
+  // A poll while the roster is display:none measures 0 and would drop the
+  // padding. The fixed card then covers the last rows on the way back.
+  if (view.classList.contains("hidden") || !view.getClientRects().length) return;
   const h = card.offsetHeight;
   view.style.paddingBottom = h ? `calc(${h + 16}px + var(--safe))` : "";
 }
@@ -5964,7 +5970,7 @@ function bindUi() {
   const chromeWatch = new MutationObserver(() => {
     if (state.view === "thread" && threadChromeLocked()) setStreamFocus(false);
   });
-  ["planBar", "permBox", "planSheet", "slashList", "atList", "histList"].forEach((id) => {
+  ["findBar", "planBar", "permBox", "planSheet", "slashList", "atList", "histList"].forEach((id) => {
     const el = $(id);
     if (el) chromeWatch.observe(el, { attributes: true, attributeFilter: ["class"] });
   });

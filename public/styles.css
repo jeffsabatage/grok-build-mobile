@@ -54,6 +54,10 @@ html, body {
 #app.stream-focus .thread-chrome {
   display: none !important;
 }
+#app.stream-focus #threadView {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
 .top-titles { flex: 1; min-width: 0; }
 .brand {
   font-weight: 650; letter-spacing: -.02em;
