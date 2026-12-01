@@ -37,3 +37,17 @@ scripts/e2e.mjs
 scripts/serve-spike.log
 scripts/git-publish.ps1
 scripts/git-publish.mjs
+
+# added by nightly-backup hardening
+*.pem
+*.key
+*.p12
+local.properties
+keystore.properties
+.pin
+*token*.json
+*secrets*.json
+*.exe
+.gradle/
+build/
+dist/

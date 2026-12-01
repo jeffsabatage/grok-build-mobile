@@ -2,11 +2,11 @@
   "ok": true,
   "appId": "com.sabatage.grokremote",
   "appName": "Grok Remote",
-  "latestVersion": "0.1.114",
+  "latestVersion": "0.1.118",
   "minVersion": "0.1.0",
   "downloadUrl": "/downloads/Grok-Remote.apk",
   "changelogUrl": "/api/app/changelog",
-  "releaseNotes": "v0.1.114: In-app update download",
+  "releaseNotes": "v0.1.118: Panels return when you turn around",
   "forceUpdate": false,
-  "publishedAt": "2026-11-07T03:29:18.879Z"
+  "publishedAt": "2026-11-25T21:22:57.443Z"
 }

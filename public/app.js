@@ -242,6 +242,11 @@ function showView(name) {
   $("btnNew").classList.toggle("hidden", name === "thread");
   $("btnFind")?.classList.toggle("hidden", name !== "thread");
   if (name !== "thread") hideFind();
+  setStreamFocus(false);
+  state._chromeAcc = 0;
+  state._chromeDir = 0;
+  state._chromeY = 0;
+  state._chromeClient = 0;
   syncHeader();
 }
 function seenStorageKey(id) {
@@ -1143,11 +1148,114 @@ function syncQuietBtn() {
     day.classList.toggle("on", !!state.todayOnly);
   }
 }
+function threadChromeLocked() {
+  const active = document.activeElement;
+  if (active && active.matches && active.matches("#prompt, #findQ, #chatNote")) return true;
+  const open = (id) => {
+    const el = $(id);
+    return !!(el && !el.classList.contains("hidden"));
+  };
+  return open("planBar") || open("permBox") || open("planSheet") || open("slashList") || open("atList") || open("histList");
+}
+function streamChromeHeight() {
+  const app = document.getElementById("app");
+  if (app?.classList.contains("stream-focus") && state._chromeBlock) return state._chromeBlock;
+  let h = 0;
+  const header = document.querySelector("#app > .top");
+  if (header) h += header.offsetHeight;
+  for (const id of ["threadTop", "threadBottom"]) {
+    const el = $(id);
+    if (el) h += el.offsetHeight;
+  }
+  if (h > 40) state._chromeBlock = h;
+  return state._chromeBlock || h || 0;
+}
+function setStreamFocus(on) {
+  const app = document.getElementById("app");
+  if (!app) return;
+  const next = !!on && state.view === "thread";
+  const had = app.classList.contains("stream-focus");
+  // Showing the panels shrinks the stream and the browser moves scrollTop.
+  // Ignore that movement so the panels do not hide again on their own.
+  if (had && !next) state._chromeQuietUntil = performance.now() + 450;
+  if (had !== next) state._chromeAcc = 0;
+  app.classList.toggle("stream-focus", next);
+  if (had !== next) {
+    const el = $("thread");
+    if (el) {
+      state._chromeY = el.scrollTop;
+      state._chromeClient = el.clientHeight;
+    }
+  }
+}
+function syncStreamChrome(el) {
+  if (!el || state.view !== "thread") {
+    setStreamFocus(false);
+    return;
+  }
+  if (threadChromeLocked()) {
+    state._chromeAcc = 0;
+    state._chromeDir = 0;
+    state._chromeY = el.scrollTop;
+    state._chromeClient = el.clientHeight;
+    setStreamFocus(false);
+    return;
+  }
+  const y = el.scrollTop;
+  const prev = Number.isFinite(state._chromeY) ? state._chromeY : y;
+  const dy = y - prev;
+  const clientH = el.clientHeight;
+  const prevClient = Number.isFinite(state._chromeClient) ? state._chromeClient : clientH;
+  const clientJumped = Math.abs(clientH - prevClient) > 40;
+  state._chromeY = y;
+  state._chromeClient = clientH;
+  const dist = el.scrollHeight - y - clientH;
+  const focused = document.getElementById("app")?.classList.contains("stream-focus");
+  const gain = focused ? 0 : streamChromeHeight();
+  // The latest messages bring the panels back. Also skip a hide that would
+  // land on that end, so the panels do not bounce open and shut.
+  if (dist - gain < 96 && !clientJumped) {
+    state._chromeAcc = 0;
+    state._chromeDir = 0;
+    setStreamFocus(false);
+    if (focused) {
+      state._ignoreScroll = true;
+      el.scrollTop = el.scrollHeight;
+      state._chromeY = el.scrollTop;
+      state._chromeClient = el.clientHeight;
+      state._ignoreScroll = false;
+    }
+    return;
+  }
+  if (state._ignoreScroll) return;
+  if (state._chromeQuietUntil && performance.now() < state._chromeQuietUntil) {
+    state._chromeAcc = 0;
+    return;
+  }
+  if (!dy || clientJumped) return;
+  if ((state._chromeAcc || 0) && Math.sign(dy) !== Math.sign(state._chromeAcc)) state._chromeAcc = 0;
+  state._chromeAcc = (state._chromeAcc || 0) + dy;
+  if (Math.abs(state._chromeAcc) <= 28) return;
+  const dir = Math.sign(state._chromeAcc);
+  const reversing = !!state._chromeDir && dir !== state._chromeDir;
+  state._chromeDir = dir;
+  state._chromeAcc = 0;
+  setStreamFocus(!reversing);
+}
 function onThreadScroll() {
   const el = $("thread");
   if (!el) return;
   const near = nearThreadBottom(el);
-  if (state._ignoreScroll && near) return;
+  if (state._ignoreScroll && near) {
+    state._chromeAcc = 0;
+    state._chromeDir = 0;
+    const was = document.getElementById("app")?.classList.contains("stream-focus");
+    setStreamFocus(false);
+    if (was) el.scrollTop = el.scrollHeight;
+    state._chromeY = el.scrollTop;
+    state._chromeClient = el.clientHeight;
+    return;
+  }
   state._ignoreScroll = false;
   state.stickBottom = near;
   if (near && state.sessionId) {
@@ -1156,6 +1264,7 @@ function onThreadScroll() {
   }
   updateJumpBtn();
   $("btnCatchUp")?.classList.toggle("hidden", !(state.catchUpIndex >= 0));
+  syncStreamChrome(el);
 }
 
 function fmtElapsed(ms) {
@@ -3008,6 +3117,7 @@ function renderAccountUsage() {
   if (!snap?.ok || !known) {
     card.classList.add("hidden");
     card.innerHTML = "";
+    placeUsageCard();
     return;
   }
   const remain = snap.remainingPercent != null && Number.isFinite(Number(snap.remainingPercent))
@@ -3051,6 +3161,55 @@ function renderAccountUsage() {
     ${reset ? `<div class="usage-reset">Resets ${escapeHtml(reset)}</div>` : ""}
     ${extraBits.length ? `<div class="usage-extra">${escapeHtml(extraBits.join(" · "))}</div>` : ""}
   `;
+  placeUsageCard();
+}
+function placeUsageCard() {
+  const view = $("rosterView");
+  const card = $("usageCard");
+  if (!view) return;
+  if (!card || card.classList.contains("hidden")) {
+    view.style.paddingBottom = "";
+    return;
+  }
+  const h = card.offsetHeight;
+  view.style.paddingBottom = h ? `calc(${h + 16}px + var(--safe))` : "";
+}
+function wireUsageChrome() {
+  const view = $("rosterView");
+  if (!view || view._usageChrome) return;
+  view._usageChrome = true;
+  let last = view.scrollTop;
+  view.addEventListener("scroll", () => {
+    const card = $("usageCard");
+    const y = view.scrollTop;
+    const dy = y - last;
+    last = y;
+    if (!card || card.classList.contains("hidden")) return;
+    if (y <= 4) {
+      state._usageAcc = 0;
+      if (card.classList.contains("away")) {
+        card.classList.remove("away");
+        placeUsageCard();
+      }
+      return;
+    }
+    if (!dy) return;
+    if ((state._usageAcc || 0) && Math.sign(dy) !== Math.sign(state._usageAcc)) state._usageAcc = 0;
+    state._usageAcc = (state._usageAcc || 0) + dy;
+    if (state._usageAcc > 28) {
+      state._usageAcc = 0;
+      if (!card.classList.contains("away")) {
+        card.classList.add("away");
+        placeUsageCard();
+      }
+    } else if (state._usageAcc < -28) {
+      state._usageAcc = 0;
+      if (card.classList.contains("away")) {
+        card.classList.remove("away");
+        placeUsageCard();
+      }
+    }
+  }, { passive: true });
 }
 
 async function loadRoster() {
@@ -5798,6 +5957,17 @@ async function toggleMic() {
 
 function bindUi() {
   wirePullToRefresh();
+  wireUsageChrome();
+  $("prompt")?.addEventListener("focus", () => setStreamFocus(false));
+  $("findQ")?.addEventListener("focus", () => setStreamFocus(false));
+  $("chatNote")?.addEventListener("focus", () => setStreamFocus(false));
+  const chromeWatch = new MutationObserver(() => {
+    if (state.view === "thread" && threadChromeLocked()) setStreamFocus(false);
+  });
+  ["planBar", "permBox", "planSheet", "slashList", "atList", "histList"].forEach((id) => {
+    const el = $(id);
+    if (el) chromeWatch.observe(el, { attributes: true, attributeFilter: ["class"] });
+  });
   $("acctUsageBtn")?.addEventListener("click", () => {
     if (state.view !== "roster") showView("roster");
   });
@@ -5845,7 +6015,19 @@ function bindUi() {
   });
   $("thread")?.addEventListener("scroll", onThreadScroll, { passive: true });
   $("thread")?.addEventListener("touchstart", () => { state._ignoreScroll = false; }, { passive: true });
-  $("thread")?.addEventListener("pointerdown", () => { state._ignoreScroll = false; }, { passive: true });
+  $("thread")?.addEventListener("pointerdown", (e) => {
+    state._ignoreScroll = false;
+    state._chromeTap = { x: e.clientX, y: e.clientY };
+  }, { passive: true });
+  $("thread")?.addEventListener("click", (e) => {
+    const app = document.getElementById("app");
+    if (!app?.classList.contains("stream-focus")) return;
+    if (e.target.closest("button, a, summary, input, textarea")) return;
+    const tap = state._chromeTap;
+    if (tap && (Math.abs(e.clientX - tap.x) > 10 || Math.abs(e.clientY - tap.y) > 10)) return;
+    if (window.getSelection && String(window.getSelection())) return;
+    setStreamFocus(false);
+  });
   $("btnJump")?.addEventListener("click", jumpToBottom);
   $("btnStop").addEventListener("click", cancelTurn);
   $("btnUndo")?.addEventListener("click", undoSend);
