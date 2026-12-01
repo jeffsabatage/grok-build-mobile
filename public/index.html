@@ -8,7 +8,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <title>Grok Remote</title>
   <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="stylesheet" href="styles.css?v=20261103a" />
+  <link rel="stylesheet" href="styles.css?v=20261115e" />
 </head>
 <body>
   <div id="connectOverlay" class="overlay splash hidden">
@@ -75,6 +75,7 @@
     </main>
 
     <main id="threadView" class="view hidden">
+      <div id="threadTop" class="thread-chrome">
       <div class="jump-row">
         <button id="btnNow" class="ghost" type="button">Now</button>
         <button id="btnQuiet" class="ghost" type="button">Quiet</button>
@@ -94,8 +95,10 @@
         <button id="findNext" class="icon-btn" type="button" aria-label="Next">↓</button>
         <button id="findClose" class="icon-btn" type="button" aria-label="Close find">×</button>
       </div>
+      </div>
       <div id="thread" class="thread"></div>
       <button id="btnJump" class="jump-btn hidden" type="button" aria-label="Jump to bottom">↓</button>
+      <div id="threadBottom" class="thread-chrome">
       <div id="planBar" class="plan-bar hidden">
         <p>Plan is ready</p>
         <div class="plan-actions">
@@ -172,6 +175,7 @@
       <div id="slashList" class="slash hidden"></div>
       <div id="atList" class="slash hidden"></div>
       <div id="histList" class="slash hist hidden"></div>
+      </div>
       <div id="planSheet" class="plan-sheet hidden">
         <div class="plan-card">
           <div class="plan-head">
@@ -251,8 +255,8 @@
       </div>
     </div>
   </div>
-  <script>window.GROK_REMOTE_VERSION = "0.1.114";</script>
-  <script src="app.js?v=20261103b"></script>
+  <script>window.GROK_REMOTE_VERSION = "0.1.118";</script>
+  <script src="app.js?v=20261115f"></script>
 </body>
 </html>
 

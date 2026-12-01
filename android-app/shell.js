@@ -1,4 +1,4 @@
-const APP_VERSION = "0.1.114";
+const APP_VERSION = "0.1.118";
 const PORT = 2420;
 const KEY = "grokRemoteServerUrl";
 

@@ -1,5 +1,43 @@
 [
   {
+    "version": "0.1.118",
+    "date": "2026-11-25",
+    "title": "Panels return when you turn around",
+    "notes": [
+      "Inside a project, scrolling hides the header and the message controls.",
+      "They come back when you reverse direction or reach the latest messages.",
+      "A plan or a permission that is waiting stays put.",
+      "The home usage card still leaves on the way down and comes back on the way up."
+    ]
+  },
+  {
+    "version": "0.1.117",
+    "date": "2026-11-25",
+    "title": "Scroll hides the project panels",
+    "notes": [
+      "Inside a project, scrolling up or down hides the header and the message controls so the job stream fills the screen.",
+      "Tap the stream to bring them back. A diamond or Copy in the stream still does its own job.",
+      "A plan or a permission that is waiting stays put.",
+      "The weekly usage card still leaves when you scroll down on the home screen and comes back when you scroll up."
+    ]
+  },
+  {
+    "version": "0.1.116",
+    "date": "2026-11-25",
+    "title": "Chrome hides while you scroll",
+    "notes": [
+      "The weekly usage card floats on the bottom of the home screen. Scroll down and it leaves; scroll up and it comes back. Inside a project, the header and the message controls do the same so the job stream fills the screen. A plan or a permission that is waiting stays put."
+    ]
+  },
+  {
+    "version": "0.1.115",
+    "date": "2026-11-25",
+    "title": "Home list scrolls",
+    "notes": [
+      "Each project on the home screen keeps its full row. Scroll to see the rest."
+    ]
+  },
+  {
     "version": "0.1.114",
     "date": "2026-11-07",
     "title": "In-app update download",
