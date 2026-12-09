@@ -51,6 +51,43 @@ function readGrokBuildVersion() {
 }
 const GROK_BUILD = readGrokBuildVersion();
 
+function listAccountModels() {
+  const known = {
+    "grok-4.7": "4.7",
+    "grok-4.7-build-fast": "4.7 Fast · 2× rate",
+    "grok-4.6": "4.6",
+    "grok-4.5": "4.5",
+    default: "Default",
+  };
+  try {
+    const r = spawnSync(GROK_BIN, ["models"], {
+      encoding: "utf8",
+      timeout: 20000,
+      windowsHide: true,
+    });
+    const text = String(r.stdout || "");
+    const models = [];
+    let defaultModel = "";
+    const def = text.match(/Default model:\s*(\S+)/);
+    if (def) defaultModel = def[1];
+    for (const line of text.split(/\n/)) {
+      const m = /^\s*[*+-]\s+(\S+)/.exec(line);
+      if (!m) continue;
+      const id = m[1];
+      if (!id || models.some((row) => row.id === id)) continue;
+      models.push({ id, label: known[id] || id, current: /^\s*\*/.test(line) });
+    }
+    return {
+      ok: models.length > 0,
+      models,
+      defaultModel,
+      error: models.length ? "" : String(r.stderr || r.stdout || "no models").trim().slice(0, 200),
+    };
+  } catch (err) {
+    return { ok: false, models: [], defaultModel: "", error: String(err?.message || err).slice(0, 200) };
+  }
+}
+
 function log(...args) {
   console.log(new Date().toISOString().slice(11, 19), ...args);
 }
@@ -1147,6 +1184,12 @@ function handleApi(req, res, u, secret, lanIp) {
 
   if (unauthorized(req, secret) && u.pathname.startsWith("/api/")) {
     sendJson(res, 401, { ok: false, error: "unauthorized" });
+    return true;
+  }
+
+  if (u.pathname === "/api/models" && req.method === "GET") {
+    const snap = listAccountModels();
+    sendJson(res, snap.ok ? 200 : 502, snap);
     return true;
   }
 

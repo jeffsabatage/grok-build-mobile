@@ -1850,7 +1850,12 @@ function toolLineLabel(it) {
 function renderToolRow(it) {
   if (it.hidden) return "";
   const m = toolMark(it);
-  if (it.diff?.length) return editDiffHtml(it);
+  if (it.diff?.length) {
+    const shots = (it.images || []).length
+      ? `<div class="chat-photos">${it.images.map((_, n) => `<button type="button" class="chat-photo" data-i="${it._i}" data-n="${n}"><img alt=""></button>`).join("")}</div>`
+      : "";
+    return editDiffHtml(it) + shots;
+  }
   const failed = /fail|error/i.test(String(it.status || ""));
   const retry = failed
     ? `<button type="button" class="retry-btn" data-i="${it._i}">Retry</button>`
@@ -1861,7 +1866,41 @@ function renderToolRow(it) {
   const body = detail && detail !== plain && detail !== label ? escapeHtml(detail) : "";
   const key = "tool:" + (it.id || it._i);
   const running = !/complete|success|ok|done|fail|error/i.test(String(it.status || ""));
-  return `${catchUpDivider(it)}${diamondBlock(key, label, body, running, m.cls, detail || plain, running, it._i)}${retry}`;
+  const photos = (it.images || []).length
+    ? `<div class="chat-photos">${it.images.map((_, n) => `<button type="button" class="chat-photo" data-i="${it._i}" data-n="${n}"><img alt=""></button>`).join("")}</div>`
+    : "";
+  return `${catchUpDivider(it)}${diamondBlock(key, label, body, running, m.cls, detail || plain, running, it._i)}${photos}${retry}`;
+}
+function imagesFromContent(content, out, seen) {
+  if (!content || out.length >= 4) return;
+  if (typeof content === "string") {
+    const s = content.trim();
+    if ((s.startsWith("{") || s.startsWith("[")) && s.length < 2000000) {
+      try { imagesFromContent(JSON.parse(s), out, seen); } catch { /* not json */ }
+    }
+    return;
+  }
+  if (typeof content !== "object") return;
+  if (!seen) seen = new Set();
+  if (seen.has(content)) return;
+  seen.add(content);
+  if (Array.isArray(content)) {
+    content.forEach((part) => imagesFromContent(part, out, seen));
+    return;
+  }
+  const type = String(content.type || "");
+  const mime = content.mimeType || content.mime || content.source?.media_type || "image/jpeg";
+  const data = content.data || content.base64 || content.source?.data || "";
+  if ((type === "image" || type === "image_url" || content.source?.type === "base64") && data) {
+    const raw = String(data).replace(/^data:[^,]*,/, "");
+    if (raw.length > 80 && raw.length < 1500000) out.push(`data:${mime};base64,${raw}`);
+  }
+  const url = content.image_url?.url || (type === "image_url" ? content.url : "") || "";
+  if (typeof url === "string" && (url.startsWith("data:image/") || url.startsWith("https://")) && !out.includes(url)) {
+    out.push(url);
+  }
+  if (content.content) imagesFromContent(content.content, out, seen);
+  if (content.parts) imagesFromContent(content.parts, out, seen);
 }
 
 function toolGroupKind(it) {
@@ -1943,7 +1982,7 @@ function groupedItems(items) {
   };
   for (const it of items) {
     if (it.hidden) continue;
-    const rawKind = it.kind === "tool" && !(it.diff && it.diff.length) ? toolGroupKind(it) : null;
+    const rawKind = it.kind === "tool" && !(it.diff && it.diff.length) && !(it.images && it.images.length) ? toolGroupKind(it) : null;
     const k = rawKind === "read" || rawKind === "search" || rawKind === "mcp" ? "lookup" : rawKind === "execute" ? (it.blurb ? null : "ran") : rawKind;
     if (k && bufKey === k) buf.push(it);
     else {
@@ -2394,6 +2433,9 @@ function applyUpdate(u, extraId) {
       card.endedAt = Date.now();
       const blurb = descOfClient(u.content);
       if (blurb && !card.blurb) card.blurb = blurb;
+      const images = [];
+      imagesFromContent(u.content, images);
+      if (images.length) card.images = [...new Set([...(card.images || []), ...images])].slice(0, 4);
       const st = String(card.status || "");
       if (state.turn.active && !/complete|success|ok|done|fail|error/i.test(st)) {
         noteActivity("tool", statusLabelForTool(card.title));
@@ -3508,9 +3550,58 @@ function modeLabel(id) {
   return MODE_OPTS.find((m) => m.id === id)?.label || "Auto";
 }
 function modelLabel(id) {
-  const hit = MODEL_OPTS.find((m) => m.id === id);
-  if (hit) return hit.label.replace(/ ·.*$/, "");
+  const hit = modelChoices().find((m) => m.id === id);
+  if (hit) return String(hit.label).replace(/ ·.*$/, "");
   return id || "Model";
+}
+function modelChoices() {
+  const models = (state.modelOpts && state.modelOpts.length ? state.modelOpts : MODEL_OPTS).slice();
+  if (state.model && !models.some((m) => m.id === state.model)) {
+    models.unshift({ id: state.model, label: state.model });
+  }
+  return models;
+}
+async function refreshModels() {
+  try {
+    const secret = state.pair?.secret || "";
+    const res = await fetch(api("/api/models?secret=" + encodeURIComponent(secret)), { cache: "no-store" });
+    const data = await res.json();
+    if (data?.ok && Array.isArray(data.models) && data.models.length) {
+      state.modelOpts = data.models
+        .map((m) => ({ id: String(m.id || ""), label: String(m.label || m.id || "") }))
+        .filter((m) => m.id);
+      renderChips();
+    }
+  } catch { /* keep the last list */ }
+}
+async function openModelSheet(includeEffort) {
+  hideHist();
+  const title = includeEffort ? "Model and effort" : "Model";
+  openSheet(title, [], includeEffort ? "" : state.model, () => {});
+  $("sheetTitle").textContent = title;
+  $("sheetOpts").innerHTML = `<p class="mute">Loading models…</p>`;
+  const ticket = (state._modelTicket = (state._modelTicket || 0) + 1);
+  await refreshModels();
+  if (state._modelTicket !== ticket) return;
+  if ($("sheet")?.classList.contains("hidden")) return;
+  if ($("sheetTitle")?.textContent !== title) return;
+  const models = modelChoices();
+  const options = includeEffort
+    ? models.map((m) => ({ id: "model:" + m.id, label: m.label })).concat(
+      EFFORT_OPTS.map((id) => ({ id: "effort:" + id, label: "Effort · " + id }))
+    )
+    : models;
+  const current = includeEffort ? "model:" + (state.model || "") : state.model;
+  openSheet(title, options, current, (id) => {
+    if (!includeEffort) {
+      void applyModel(id);
+      return;
+    }
+    const act = frameTapAction(id);
+    if (!act) return;
+    if (act.kind === "effort") void applyEffort(act.value);
+    else void applyModel(act.value);
+  });
 }
 function frameTapAction(id) {
   const raw = String(id || "");
@@ -3529,7 +3620,8 @@ function syncFrameFromRoster() {
   if (changed) renderChips();
 }
 function frameModelLine(modelId, effort, mode) {
-  const name = modelId ? "Grok " + modelLabel(modelId) : "";
+  const label = modelId ? modelLabel(modelId) : "";
+  const name = !modelId ? "" : /^grok-/i.test(String(modelId)) ? "Grok " + label : label;
   const eff = String(effort || "").trim().toLowerCase();
   let line = name;
   if (eff) line = (line ? line + " " : "") + "(" + eff + ")";
@@ -3948,7 +4040,18 @@ async function runFork(sessionId) {
   }
 }
 
+function sessionBusy() {
+  return !!(state.turn?.active || state._prompting || liveCompact());
+}
+function compactAlreadyQueued() {
+  if (liveCompact()) return true;
+  return mergedQueue().some((row) => /^\s*\/compact\b/i.test(String(row.text || "")));
+}
 function showCompactSheet() {
+  if (compactAlreadyQueued()) {
+    setSub("A compact is already queued.");
+    return;
+  }
   openSheet("Compact context", [], "", () => {});
   $("sheetTitle").textContent = "Compact context";
   $("sheetOpts").innerHTML = `<p class="mute">Compress this session to free context. Optional: what Grok should keep.</p>
@@ -3964,6 +4067,10 @@ function showCompactSheet() {
 
 async function runCompact(note) {
   if (!state.sessionId) return;
+  if (compactAlreadyQueued()) {
+    setSub("A compact is already queued.");
+    return;
+  }
   rememberPrompt(note ? "/compact " + note : "/compact", "app");
   setSub("Compacting…");
   try {
@@ -3983,6 +4090,10 @@ async function runCompact(note) {
 
 async function showRewindSheet() {
   if (!state.sessionId) return;
+  if (sessionBusy()) {
+    setSub("This session is still busy. Rewind opens after the turn finishes.");
+    return;
+  }
   openSheet("Rewind", [], "", () => {});
   $("sheetTitle").textContent = "Rewind";
   $("sheetOpts").innerHTML = `<p class="mute">Loading turns…</p>`;
@@ -4031,6 +4142,10 @@ function confirmRewind(promptIndex, preview) {
 
 async function runRewind(promptIndex, preview) {
   if (!state.sessionId) return;
+  if (sessionBusy()) {
+    setSub("This session is still busy. Rewind opens after the turn finishes.");
+    return;
+  }
   setSub("Rewinding…");
   try {
     const secret = state.pair?.secret || "";
@@ -4654,6 +4769,14 @@ async function sendPrompt(text, opts = {}) {
     return;
   }
   const slash = /^\//.test(text) && !images.length;
+  if (slash && /^\/rewind\b/i.test(text) && sessionBusy()) {
+    setSub("This session is still busy. Rewind opens after the turn finishes.");
+    return;
+  }
+  if (slash && /^\/compact\b/i.test(text) && compactAlreadyQueued()) {
+    setSub("A compact is already queued.");
+    return;
+  }
   const hear = !!(opts.hear || state._hearNextSend);
   state._hearNextSend = false;
   const sid = opts.sessionId || state.sessionId;
@@ -6190,25 +6313,8 @@ function bindUi() {
     if (!state.sessionId) return;
     openRenameSheet(state.sessionId, state.title || "");
   });
-  $("frameModel")?.addEventListener("click", () => {
-    hideHist();
-    const models = MODEL_OPTS.map((m) => ({ id: "model:" + m.id, label: m.label }));
-    const efforts = EFFORT_OPTS.map((id) => ({ id: "effort:" + id, label: "Effort · " + id }));
-    openSheet("Model and effort", [...models, ...efforts], "model:" + (state.model || ""), (id) => {
-      const act = frameTapAction(id);
-      if (!act) return;
-      if (act.kind === "effort") void applyEffort(act.value);
-      else void applyModel(act.value);
-    });
-  });
-  $("chipModel")?.addEventListener("click", () => {
-    hideHist();
-    const models = MODEL_OPTS.slice();
-    if (state.model && !models.some((m) => m.id === state.model)) {
-      models.unshift({ id: state.model, label: state.model });
-    }
-    openSheet("Model", models, state.model, (id) => { void applyModel(id); });
-  });
+  $("frameModel")?.addEventListener("click", () => { void openModelSheet(true); });
+  $("chipModel")?.addEventListener("click", () => { void openModelSheet(false); });
   $("chipEffort")?.addEventListener("click", () => {
     hideHist();
     openSheet("Effort", EFFORT_OPTS.map((id) => ({ id, label: id })), state.effort, (id) => { void applyEffort(id); });

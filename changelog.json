@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.1.119",
+    "date": "2026-12-08",
+    "title": "Live models and tool pictures",
+    "notes": [
+      "The model list comes from this PC's account and refreshes when you open it.",
+      "Pictures that come back inside a tool result open in the photo viewer.",
+      "Rewind waits until the current turn finishes. Compact is refused when one is already waiting."
+    ]
+  },
+  {
     "version": "0.1.118",
     "date": "2026-11-25",
     "title": "Panels return when you turn around",
