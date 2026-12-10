@@ -7,8 +7,8 @@ android {
         applicationId "com.sabatage.grokremote"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1119
-        versionName "0.1.119"
+        versionCode 1123
+        versionName "0.1.123"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

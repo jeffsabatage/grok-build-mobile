@@ -1,5 +1,41 @@
 [
   {
+    "version": "0.1.123",
+    "date": "2026-12-09",
+    "title": "Open the chat on the PC",
+    "notes": [
+      "Starting a chat opens it in a Grok window on the computer.",
+      "Continuing a chat brings that same session up on the computer."
+    ]
+  },
+  {
+    "version": "0.1.122",
+    "date": "2026-12-09",
+    "title": "History stays in this chat",
+    "notes": [
+      "Command history lists only the prompts from the open chat.",
+      "Prompts from other sessions no longer appear in that list."
+    ]
+  },
+  {
+    "version": "0.1.121",
+    "date": "2026-12-09",
+    "title": "Live PC header",
+    "notes": [
+      "The message box shows the live folder, context window, and Dashboard chip from the open PC chat.",
+      "The model line shows Grok 4.7 (high) and always-approve when that is the mode on the PC."
+    ]
+  },
+  {
+    "version": "0.1.120",
+    "date": "2026-12-09",
+    "title": "Session info like the PC",
+    "notes": [
+      "The message box lists the folder, Grok build, model, context, and sandbox.",
+      "Tap that line for the same details as /session-info on the PC. Tap a row to copy it."
+    ]
+  },
+  {
     "version": "0.1.119",
     "date": "2026-12-08",
     "title": "Live models and tool pictures",

@@ -51,6 +51,20 @@ function readGrokBuildVersion() {
 }
 const GROK_BUILD = readGrokBuildVersion();
 
+function authLabel() {
+  try {
+    const file = path.join(GROK_HOME, "auth.json");
+    const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+    const keys = Object.keys(saved || {});
+    if (keys.some((key) => key.startsWith("cursor::"))) return "cursor.com";
+    if (keys.some((key) => /auth\.x\.ai/i.test(key))) return "x.ai";
+    if (keys.some((key) => /api[_-]?key/i.test(key))) return "API key";
+    return keys.length ? "signed in" : "";
+  } catch {
+    return "";
+  }
+}
+
 function listAccountModels() {
   const known = {
     "grok-4.7": "4.7",
@@ -514,6 +528,51 @@ function sessionCwd(sessionId) {
   const row = state.sessions.find((s) => s.sessionId === sessionId);
   const cwd = row?.cwd && String(row.cwd).trim();
   return cwd || DEFAULT_CWD;
+}
+
+const recentShow = new Map();
+
+function showSessionOnPc(sessionId, { mode = "resume", prompt = "", cwd = "" } = {}) {
+  const id = String(sessionId || "").trim();
+  if (!/^[0-9a-f-]{16,80}$/i.test(id)) return Promise.resolve({ ok: false, error: "bad session" });
+  const now = Date.now();
+  if (now - (recentShow.get(id) || 0) < 4000) return Promise.resolve({ ok: true, skipped: true });
+  recentShow.set(id, now);
+  const dir = String(cwd || "").trim() || sessionCwd(id);
+  const text = String(prompt || "").replace(/[\r\n]+/g, " ").trim().slice(0, 1500);
+  const title = String(state.sessions.find((s) => s.sessionId === id)?.title || "").replace(/[\r\n]/g, " ").trim().slice(0, 120);
+  const args = [
+    "-NoProfile",
+    "-ExecutionPolicy", "Bypass",
+    "-File", path.join(ROOT, "scripts", "show-session.ps1"),
+    "-SessionId", id,
+    "-Cwd", dir,
+    "-Mode", mode === "new" ? "new" : "resume",
+  ];
+  if (title) args.push("-Title", title);
+  if (text) args.push("-Prompt", text);
+  return new Promise((resolve) => {
+    const ps = spawn("powershell.exe", args, { windowsHide: true });
+    let out = "";
+    ps.stdout.on("data", (b) => { out += b; });
+    ps.stderr.on("data", (b) => { out += b; });
+    const finish = (code) => {
+      const line = out.trim().split(/\r?\n/).filter(Boolean).pop() || "";
+      if (code === 0 && /^ok\b/.test(line)) {
+        log("show-session", id.slice(0, 8), line.slice(0, 180));
+        resolve({
+          ok: true,
+          launched: /launched/.test(line),
+          focused: /focus/.test(line),
+          line: line.slice(0, 200),
+        });
+        return;
+      }
+      resolve({ ok: false, error: (line || "could not open the chat on the PC").slice(0, 200) });
+    };
+    ps.on("error", (err) => resolve({ ok: false, error: String(err.message || err).slice(0, 200) }));
+    ps.on("exit", finish);
+  });
 }
 
 function closeHeadless(sessionId) {
@@ -1236,6 +1295,19 @@ function handleApi(req, res, u, secret, lanIp) {
     return true;
   }
 
+  if (u.pathname === "/api/sessions/launch" && req.method === "POST") {
+    readBody(req)
+      .then(async (body) => {
+        const cwd = String(body.cwd || "").trim() || DEFAULT_CWD;
+        const prompt = String(body.prompt || "");
+        const sessionId = crypto.randomUUID();
+        const shown = await showSessionOnPc(sessionId, { mode: "new", prompt, cwd });
+        sendJson(res, shown.ok ? 200 : 500, { ...shown, sessionId, cwd });
+      })
+      .catch((err) => sendJson(res, 500, { ok: false, error: err.message }));
+    return true;
+  }
+
   {
     const sm = u.pathname.match(/^\/api\/sessions\/([^/]+)\/prompt$/);
     if (sm && req.method === "POST") {
@@ -1358,7 +1430,12 @@ function handleApi(req, res, u, secret, lanIp) {
   {
     const mm = u.pathname.match(/^\/api\/sessions\/([^/]+)\/meta$/);
     if (mm && req.method === "GET") {
-      sendJson(res, 200, buildMeta(decodeURIComponent(mm[1])));
+      const meta = buildMeta(decodeURIComponent(mm[1]));
+      if (meta.ok) {
+        meta.grokBuild = GROK_BUILD || "";
+        meta.auth = authLabel();
+      }
+      sendJson(res, 200, meta);
       return true;
     }
   }
@@ -1462,6 +1539,20 @@ function handleApi(req, res, u, secret, lanIp) {
       }
       sendJson(res, 200, deleteSessionDir(sessionId));
       refreshRoster();
+      return true;
+    }
+  }
+
+  {
+    const showM = u.pathname.match(/^\/api\/sessions\/([^/]+)\/show$/);
+    if (showM && req.method === "POST") {
+      const sessionId = decodeURIComponent(showM[1]);
+      readBody(req)
+        .then(async (body) => {
+          const shown = await showSessionOnPc(sessionId, { cwd: body.cwd || "" });
+          sendJson(res, shown.ok ? 200 : 500, shown);
+        })
+        .catch((err) => sendJson(res, 500, { ok: false, error: err.message }));
       return true;
     }
   }

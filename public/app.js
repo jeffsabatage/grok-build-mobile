@@ -403,7 +403,7 @@ function showCachedTranscript(id) {
   const cached = state.transcripts?.get(id);
   if (!cached?.items?.length) return false;
   state.items = cached.items.map((it) => ({ ...it }));
-  if (cached.prompts) state.prompts = cached.prompts.slice();
+  if (cached.prompts) state.prompts = cached.prompts.filter((p) => p && p.sessionId === id).slice();
   if (cached.todos) state.todos = cached.todos;
   state.catchUpIndex = findCatchUp(id);
   renderThread();
@@ -2258,36 +2258,27 @@ function rememberPrompt(text, source) {
   const t = stripRemotePrefix(text).trim();
   if (!t) return;
   const src = source === "app" ? "app" : "pc";
+  const sid = state.sessionId || "";
   state.prompts = state.prompts.filter((p) => p.text !== t);
-  state.prompts.unshift({ text: t, source: src });
+  state.prompts.unshift({ text: t, source: src, sessionId: sid, local: true });
   if (state.prompts.length > 80) state.prompts.length = 80;
 }
 
 function adoptPrompts(incoming) {
-  if (!Array.isArray(incoming) || !incoming.length) return;
-  const byText = new Map();
-  for (const p of [...incoming, ...(state.prompts || [])]) {
-    const text = stripRemotePrefix(p?.text || "").trim();
-    if (!text) continue;
-    const src = p.source === "app" ? "app" : "pc";
-    const prev = byText.get(text);
-    if (!prev || (src === "app" && prev.source !== "app")) {
-      byText.set(text, { text, source: src });
-    }
-  }
+  if (!Array.isArray(incoming)) return;
+  const sid = state.sessionId || "";
   const seen = new Set();
   const out = [];
-  for (const p of incoming) {
+  const push = (p) => {
     const text = stripRemotePrefix(p?.text || "").trim();
-    if (!text || seen.has(text)) continue;
+    if (!text || seen.has(text)) return;
     seen.add(text);
-    out.push(byText.get(text) || { text, source: p.source === "app" ? "app" : "pc" });
-  }
+    out.push({ text, source: p.source === "app" ? "app" : "pc", sessionId: sid });
+  };
+  for (const p of incoming) push(p);
   for (const p of state.prompts || []) {
-    const text = stripRemotePrefix(p?.text || "").trim();
-    if (!text || seen.has(text)) continue;
-    seen.add(text);
-    out.push(byText.get(text) || p);
+    if (!p?.local || p.sessionId !== sid) continue;
+    push(p);
   }
   state.prompts = out.slice(0, 80);
 }
@@ -3099,6 +3090,8 @@ function normalizeRosterRow(s) {
     modelId: s.modelId || s.current_model_id || null,
     effort: s.effort || s.reasoningEffort || s.reasoning_effort || "",
     planMode: s.planMode || "",
+    permissionMode: s.permissionMode || "",
+    dashboard: !!s.dashboard,
   };
 }
 const USAGE_SEG_OPACITY = [1, 0.75, 0.55, 0.4, 0.28];
@@ -3421,6 +3414,7 @@ async function openSession(id) {
   state._loadingHistory = true;
   state._openedAt = Date.now();
   state.sessionId = id;
+  void showOnPc(id);
   state._jumpSession = id;
   state.jumpUser = null;
   state.jumpErr = null;
@@ -3527,7 +3521,7 @@ const BUILTIN_CMDS = [
   { name: "recap", description: "Summarize this session", run: true },
   { name: "summarize", description: "Summarize this session", run: true },
   { name: "usage", description: "Context usage", run: "usage" },
-  { name: "session-info", description: "Session details", run: "usage" },
+  { name: "session-info", description: "Session details", run: "info" },
   { name: "view-plan", description: "Show todos", run: "todos" },
   { name: "rename", description: "Rename session", run: "rename" },
   { name: "plan", description: "Plan mode" },
@@ -3616,7 +3610,10 @@ function syncFrameFromRoster() {
   if (row.modelId && row.modelId !== state.model) { state.model = row.modelId; changed = true; }
   if (row.effort && row.effort !== state.effort) { state.effort = row.effort; changed = true; }
   if (row.planMode === "plan" && state.mode !== "plan") { state.mode = "plan"; changed = true; }
-  else if (row.planMode !== "plan" && state.mode === "plan") { state.mode = "auto"; changed = true; }
+  else if (row.permissionMode && state.mode !== "plan") {
+    const mode = normalizeMode(row.permissionMode);
+    if (mode !== state.mode) { state.mode = mode; changed = true; }
+  } else if (row.planMode !== "plan" && state.mode === "plan") { state.mode = "auto"; changed = true; }
   if (changed) renderChips();
 }
 function frameModelLine(modelId, effort, mode) {
@@ -3627,10 +3624,64 @@ function frameModelLine(modelId, effort, mode) {
   if (eff) line = (line ? line + " " : "") + "(" + eff + ")";
   const m = String(mode || "auto");
   if (m === "plan" || m === "always-approve") {
-    const tag = m === "always-approve" ? "approve" : "plan";
+    const tag = m === "always-approve" ? "always-approve" : "plan";
     line = line ? line + " · " + tag : tag;
   }
   return line;
+}
+function fmtK(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v) || v < 0) return "";
+  if (v >= 1000) return Math.floor(v / 1000) + "k";
+  return String(Math.round(v));
+}
+function windowPair(usage) {
+  const used = Number(usage?.tokensUsed);
+  const win = Number(usage?.windowTokens);
+  if (!(used > 0) || !(win > 0)) return "";
+  return fmtK(used) + " / " + fmtK(win);
+}
+function sessionFacts(snap) {
+  const info = snap?.info || state.info || {};
+  const usage = snap?.usage || state.usage || {};
+  const modelId = snap?.modelId || state.model || "";
+  const effort = snap?.effort || state.effort || "";
+  const pair = windowPair(usage);
+  const mode = normalizeMode(snap?.mode || state.mode || "");
+  const modeText = mode === "always-approve" ? "always-approve" : mode === "plan" ? "plan" : mode ? modeLabel(mode) : "";
+  return [
+    ["Folder", info.cwdShort || info.cwd || state.cwd || ""],
+    ["Context", pair],
+    ["Model", modelId ? frameModelLine(modelId, effort, "") : ""],
+    ["Mode", modeText],
+    ["Title", info.title || state.title || ""],
+    ["Directory", info.cwd || state.cwd || ""],
+    ["Session", info.sessionId || state.sessionId || ""],
+    ["Grok", info.grokBuild || ""],
+    ["Auth", info.auth || ""],
+    ["Sandbox", info.sandbox || ""],
+  ].filter((row) => String(row[1] || "").trim());
+}
+function showSessionInfo(snap) {
+  const rows = sessionFacts(snap);
+  const usage = snap?.usage || state.usage || {};
+  const text = rows.map((row) => row[0] + ": " + row[1]).join("\n");
+  openSheet("Session info", [], "", () => {});
+  $("sheetTitle").textContent = "Session info";
+  $("sheetOpts").innerHTML = `<div class="info-rows">${rows.map((row) =>
+    `<button type="button" data-copy="${encodeURIComponent(row[1])}"><span>${escapeHtml(row[0])}</span><strong>${escapeHtml(String(row[1]))}</strong></button>`
+  ).join("")}</div>
+  ${contextBarHtml(usage)}
+  <p class="mute">Tap a row to copy it. Folder, context, and mode match the header on the PC.</p>
+  <button type="button" class="ghost" id="infoCopyAll">Copy all</button>`;
+  $("sheetOpts")?.querySelectorAll(".info-rows button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      let value = btn.getAttribute("data-copy") || "";
+      try { value = decodeURIComponent(value); } catch { /* keep */ }
+      copyText(value);
+    });
+  });
+  $("infoCopyAll")?.addEventListener("click", () => copyText(text));
 }
 function renderChips() {
   const mode = $("chipMode");
@@ -3651,6 +3702,17 @@ function renderChips() {
   const frameModel = $("frameModel");
   if (frameTitle) frameTitle.textContent = state.title || "";
   if (frameModel) frameModel.textContent = frameModelLine(state.model, state.effort, state.mode);
+  const frameInfo = $("frameInfo");
+  const frameCwd = $("frameCwd");
+  const frameWindow = $("frameWindow");
+  if (frameInfo && frameCwd && frameWindow) {
+    const cwd = state.info?.cwdShort || "";
+    const pair = windowPair(state.usage);
+    const dash = state.info?.dashboard && pair ? " [Dashboard]" : "";
+    frameCwd.textContent = cwd;
+    frameWindow.textContent = pair ? pair + dash : "";
+    frameInfo.hidden = !cwd && !pair;
+  }
   if (usage) {
     const pct = state.usage?.percent;
     usage.textContent = pct != null ? pct + "%" : "Usage";
@@ -3841,10 +3903,27 @@ async function loadMeta(id) {
       api("/api/sessions/" + encodeURIComponent(id) + "/meta?secret=" + encodeURIComponent(secret)),
       { cache: "no-store" }
     ).then((r) => r.json());
-    if (!meta?.ok) return;
-    state.usage = meta.usage || null;
+    if (!meta?.ok) return null;
+    const info = {
+      sessionId: meta.sessionId || id,
+      title: meta.title || "",
+      cwd: meta.cwd || "",
+      cwdShort: meta.cwdShort || "",
+      sandbox: meta.sandbox || "",
+      grokBuild: meta.grokBuild || "",
+      auth: meta.auth || "",
+      dashboard: !!meta.dashboard,
+      live: !!meta.live,
+    };
+    const mode = meta.permissionMode ? normalizeMode(meta.permissionMode) : "";
+    const snap = { info, usage: meta.usage || null, modelId: meta.modelId || "", effort: meta.effort || "", mode };
+    const apply = !state.sessionId || state.sessionId === id;
+    if (!apply) return snap;
+    state.usage = snap.usage;
+    state.info = info;
     if (meta.modelId) state.model = meta.modelId;
     if (meta.effort) state.effort = meta.effort;
+    if (mode) state.mode = mode;
     if (Array.isArray(meta.todos) && meta.todos.length) state.todos = meta.todos;
     if (meta.plan?.awaiting && state._planOpenFor !== id) {
       state._planOpenFor = id;
@@ -3860,8 +3939,9 @@ async function loadMeta(id) {
       hidePlanSheet();
     }
     renderChips();
+    return snap;
   } catch {
-    /* ignore */
+    return null;
   }
 }
 
@@ -4259,7 +4339,7 @@ function openRosterMenu(id) {
     if (action === "rename") openRenameSheet(id, row?.title || "");
     if (action === "fork") confirmFork(id);
     if (action === "info") {
-      void loadMeta(id).then(() => showUsageSheet());
+      void loadMeta(id).then((snap) => showSessionInfo(snap));
     }
     if (action === "copy-title") copyText(row?.title || id);
     if (action === "stop") void cancelSessionTurn(id);
@@ -4893,21 +4973,37 @@ async function cancelSessionTurn(sessionId) {
   if (sessionId === state.sessionId) setSub("Stopped");
 }
 
+async function showOnPc(id) {
+  if (!id) return;
+  try {
+    const secret = state.pair?.secret || "";
+    const res = await fetch(
+      api("/api/sessions/" + encodeURIComponent(id) + "/show?secret=" + encodeURIComponent(secret)),
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }
+    ).then((r) => r.json());
+    if (state.sessionId !== id || !res?.ok || res.skipped) return;
+    if (res.launched) setSub("Opened on the PC");
+    else if (res.focused) setSub("Brought up on the PC");
+  } catch {
+    /* the chat still opens on the phone */
+  }
+}
+
 async function startNew() {
   const cwd = $("newCwd").value.trim() || state.pair?.cwd;
   const text = $("newPrompt").value.trim();
-  setSub("Creating session…");
-  const acp = await ensureAcp();
-  const session = await acp.request("session/new", { cwd, mcpServers: [] }, 60000);
-  const id = extractSessionId(session, null);
-  state.sessionId = id;
-  state.title = "New session";
-  state.cwd = cwd;
-  state.items = [];
-  showView("thread");
-  startLive(id);
-  if (text) await sendPrompt(text);
-  else setSub("New session · live");
+  setSub("Opening on the PC…");
+  const secret = state.pair?.secret || "";
+  const res = await fetch(api("/api/sessions/launch?secret=" + encodeURIComponent(secret)), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cwd, prompt: text }),
+  }).then((r) => r.json());
+  if (!res?.ok || !res.sessionId) throw new Error(res?.error || "Could not open the chat on the PC");
+  $("newPrompt").value = "";
+  await loadRoster();
+  await openSession(res.sessionId);
+  if (res.launched) setSub("Opened on the PC");
 }
 
 function wireAcp(acp) {
@@ -6258,6 +6354,7 @@ function bindUi() {
         const confirmMsg = builtin?.confirm || "";
         box.classList.add("hidden");
         if (run === "usage") { void loadMeta(state.sessionId).then(showUsageSheet); return; }
+        if (run === "info") { void loadMeta(state.sessionId).then((snap) => showSessionInfo(snap)); return; }
         if (run === "todos") { showTodosSheet(); return; }
         if (run === "rewind") { void showRewindSheet(); return; }
         if (run === "compact") { showCompactSheet(); return; }
@@ -6314,6 +6411,10 @@ function bindUi() {
     openRenameSheet(state.sessionId, state.title || "");
   });
   $("frameModel")?.addEventListener("click", () => { void openModelSheet(true); });
+  $("frameInfo")?.addEventListener("click", () => {
+    hideHist();
+    void loadMeta(state.sessionId).then((snap) => showSessionInfo(snap));
+  });
   $("chipModel")?.addEventListener("click", () => { void openModelSheet(false); });
   $("chipEffort")?.addEventListener("click", () => {
     hideHist();
