@@ -229,6 +229,16 @@ button.usage-pill.hot { border-color: var(--bad); color: var(--bad); }
 .chip.work { color: var(--accent); }
 .chip.need { color: var(--warn); background: rgba(245,193,74,.12); }
 .chip.live { color: var(--ok); }
+.chip.web { color: var(--accent); }
+.chip.tree { color: var(--ok); }
+.chip.unsent { color: var(--warn); background: rgba(245,193,74,.12); }
+.chat-work, .btw-card {
+  margin: 8px 12px 0; padding: 10px 12px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+}
+.chat-work .work-line, .btw-card p { margin: 0 0 6px; font-size: 13px; }
+.chat-work .work-actions, .btw-card .work-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.src.web { color: var(--accent); background: rgba(122,162,255,.12); }
 .thread {
   flex: 1; min-height: 0; min-width: 0; max-width: 100%;
   overflow-x: hidden; overflow-y: auto;
@@ -664,3 +674,40 @@ label { display: block; margin: 10px 0 4px; color: var(--mute); font-size: 12px;
 .empty .empty-act { margin-top: 10px; }
 .err { color: var(--bad); }
 #app { position: relative; }
+#deskEmpty { align-items: center; justify-content: center; }
+.slash button.on { background: var(--surface); }
+@media (min-width: 900px) {
+  html.desk, html.desk body { overflow: hidden; }
+  html.desk #app.desk {
+    display: grid;
+    grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  html.desk #app.desk > .top { grid-column: 1 / -1; grid-row: 1; }
+  html.desk #app.desk > #updateBanner { display: none !important; }
+  html.desk #app.desk > #rosterView {
+    grid-column: 1;
+    grid-row: 2;
+    display: flex !important;
+    border-right: 1px solid var(--border);
+  }
+  html.desk #app.desk > #threadView,
+  html.desk #app.desk > #settingsView,
+  html.desk #app.desk > #newView,
+  html.desk #app.desk > #deskEmpty {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  html.desk #app.desk.stream-focus > .top { display: flex !important; }
+  html.desk #app.desk.stream-focus .thread-chrome { display: block !important; }
+  html.desk #app.desk.stream-focus .jump-btn { display: block !important; }
+  html.desk .ptr { display: none; }
+  html.desk #lockOverlay { display: none !important; }
+  html.desk .thread { padding: 16px 28px; }
+  html.desk .bubble { max-width: min(760px, 86%); }
+  html.desk .chat-photo img { max-width: 280px; height: 160px; }
+  html.desk .row-wrap.on .row { border-color: var(--accent); }
+  html.desk .jump-row .ghost { flex: 0 0 auto; }
+  html.desk #prompt { min-height: 104px; max-height: 240px; }
+  html.desk .slash { bottom: 12.5rem; }
+}

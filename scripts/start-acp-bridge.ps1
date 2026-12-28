@@ -33,10 +33,16 @@ function Test-Port([int]$Port) {
 if (Test-BridgeHealth) {
   if (Test-UsageImplemented) { Write-Host 'acp-bridge already up'; exit 0 }
   Write-Host 'acp-bridge missing /usage — recycling'
-} elseif (Test-Port 2421 -or Test-Port 2422) {
-  # /health missed its 1s budget, but the process is still listening. Do not kill it.
-  Write-Host 'acp-bridge busy — leaving it up'
-  exit 0
+} else {
+  # A single missed /health can be a slow reply. A second miss means inject on
+  # 2422 is down, even when TCP 2421 is still open. Recycle only the bridge.
+  Start-Sleep -Milliseconds 700
+  if (Test-BridgeHealth) {
+    if (Test-UsageImplemented) { Write-Host 'acp-bridge already up'; exit 0 }
+    Write-Host 'acp-bridge missing /usage — recycling'
+  } else {
+    Write-Host 'acp-bridge health down — recycling'
+  }
 }
 Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match 'acp-bridge' } | ForEach-Object {
   Stop-Process -Id $_.ProcessId -Force

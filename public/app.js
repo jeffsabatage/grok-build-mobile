@@ -11,6 +11,7 @@ const NATIVE = /^(android|ios)$/i.test(String(window.Capacitor?.getPlatform?.() 
 const state = {
   gateway: "",
   pair: null,
+  clientName: "",
   acp: null,
   sessions: [],
   commands: [],
@@ -232,17 +233,35 @@ function syncHeader(sub) {
   else if (state.view === "thread") $("subTitle").textContent = connectionLabel();
 }
 function setSub(text) { $("subTitle").textContent = text; }
+function markOpenRoster() {
+  $("roster")?.querySelectorAll(".row-wrap").forEach((wrap) => {
+    wrap.classList.toggle("on", wrap.getAttribute("data-id") === state.sessionId);
+  });
+}
+const DESK_MQ = window.matchMedia("(min-width: 900px)");
+function isDesk() {
+  return !NATIVE && DESK_MQ.matches;
+}
+function syncDeskClass() {
+  const on = isDesk();
+  document.documentElement.classList.toggle("desk", on);
+  $("app")?.classList.toggle("desk", on);
+}
 function showView(name) {
   state.view = name;
-  $("rosterView").classList.toggle("hidden", name !== "roster");
+  syncDeskClass();
+  const desk = isDesk();
+  $("rosterView").classList.toggle("hidden", desk ? false : name !== "roster");
   $("threadView").classList.toggle("hidden", name !== "thread");
   $("settingsView").classList.toggle("hidden", name !== "settings");
   $("newView").classList.toggle("hidden", name !== "new");
-  $("btnBack").classList.toggle("hidden", name === "roster");
-  $("btnNew").classList.toggle("hidden", name === "thread");
+  $("deskEmpty")?.classList.toggle("hidden", !(desk && name === "roster"));
+  $("btnBack").classList.toggle("hidden", desk ? (name !== "settings" && name !== "new") : name === "roster");
+  $("btnNew").classList.toggle("hidden", desk ? false : name === "thread");
   $("btnFind")?.classList.toggle("hidden", name !== "thread");
   if (name !== "thread") hideFind();
   setStreamFocus(false);
+  markOpenRoster();
   state._chromeAcc = 0;
   state._chromeDir = 0;
   state._chromeY = 0;
@@ -455,6 +474,10 @@ function goBack() {
     return true;
   }
   if (state.view === "thread" || state.view === "settings" || state.view === "new") {
+    if (isDesk() && (state.view === "settings" || state.view === "new")) {
+      showView(state.sessionId ? "thread" : "roster");
+      return true;
+    }
     if (state.view === "thread") {
       rememberPlace();
       cacheTranscript(state.sessionId);
@@ -481,6 +504,11 @@ function goBack() {
   return false;
 }
 
+function worktreeChip(s) {
+  const label = String(s?.worktree?.label || "").trim();
+  if (!label) return "";
+  return `<span class="chip tree" title="${escapeHtml(s.worktree.path || label)}">Worktree</span>`;
+}
 function subagentChip(s) {
   const n = Number(s?.subagents?.running || 0);
   if (!n) return "";
@@ -884,7 +912,7 @@ function renderRoster() {
     const star = isStarred(id);
     const hid = isHiddenSession(id);
     return `
-    <div class="row-wrap${star ? " starred" : ""}${hid ? " hidden-row" : ""}" data-id="${escapeHtml(id)}">
+    <div class="row-wrap${star ? " starred" : ""}${hid ? " hidden-row" : ""}${state.sessionId === id ? " on" : ""}" data-id="${escapeHtml(id)}">
       <div class="swipe-actions">
         <button class="swipe-hide" type="button">${hid ? "Show" : "Hide"}</button>
         <button class="swipe-rename" type="button">Rename</button>
@@ -893,7 +921,7 @@ function renderRoster() {
       <div class="row-front">
         <div class="row" role="button">
           <div class="row-main">
-            <div class="title">${activityChip(s)}${subagentChip(s)}${s.planMode === "plan" ? `<span class="chip plan">Plan</span>` : ""}${isFollowed(s.sessionId) ? `<span class="chip work">Follow</span>` : ""}${isMuted(s.sessionId) ? `<span class="chip">Muted</span>` : ""}${escapeHtml(s.title || "Untitled")}</div>
+            <div class="title">${activityChip(s)}${subagentChip(s)}${worktreeChip(s)}${s.planMode === "plan" ? `<span class="chip plan">Plan</span>` : ""}${isFollowed(s.sessionId) ? `<span class="chip work">Follow</span>` : ""}${isMuted(s.sessionId) ? `<span class="chip">Muted</span>` : ""}${escapeHtml(s.title || "Untitled")}</div>
             <div class="meta">${chatNoteText(id) ? `<span class="row-note">${escapeHtml(chatNoteText(id))}</span>` : ""}${hasDraft(id) ? "Draft · " : ""}${escapeHtml(s.lastTurnSummary || s.cwd || "")}</div>
           </div>
           <button class="row-star${star ? " on" : ""}" type="button" title="${star ? "Unpin" : "Pin"}" aria-label="${star ? "Unpin" : "Pin"}">${star ? "\u2605" : "\u2606"}</button>
@@ -1173,7 +1201,7 @@ function streamChromeHeight() {
 function setStreamFocus(on) {
   const app = document.getElementById("app");
   if (!app) return;
-  const next = !!on && state.view === "thread";
+  const next = !!on && state.view === "thread" && !isDesk();
   const had = app.classList.contains("stream-focus");
   // Showing the panels shrinks the stream and the browser moves scrollTop.
   // Ignore that movement so the panels do not hide again on their own.
@@ -1562,12 +1590,13 @@ function renderThread() {
     }
     if (it.kind === "user") {
       const time = fmtClock(it.at);
-      const phone = it.source === "app" ? `<span class="chip">Phone</span> ` : "";
+      const phone = remoteChip(it);
+      const unsent = it.unsent ? `<span class="chip unsent">Unsent</span> ` : "";
       const photos = (it.images || []).length
         ? `<div class="chat-photos">${it.images.map((_, n) => `<button type="button" class="chat-photo" data-i="${it._i}" data-n="${n}"><img alt=""></button>`).join("")}</div>`
         : "";
       const body = it.text && it.text !== "(image)" ? escapeHtml(it.text) : "";
-      return `${catchUpDivider(it)}<div class="bubble user" data-i="${it._i}">${phone}${photos}${body}${time ? `<div class="msg-time">${escapeHtml(time)}</div>` : ""}</div>`;
+      return `${catchUpDivider(it)}<div class="bubble user" data-i="${it._i}">${phone}${unsent}${photos}${body}${time ? `<div class="msg-time">${escapeHtml(time)}</div>` : ""}</div>`;
     }
     if (it.kind === "agent") {
       const time = fmtClock(it.at);
@@ -1844,6 +1873,10 @@ function toolLineLabel(it) {
     return 'Search "' + pat + '"';
   }
   if (kind === "edit") return "Edit " + (file || "a file");
+  if (it.workflow || String(it.toolKind || "") === "workflow") {
+    const name = String(it.blurb || it.detail || "run").slice(0, 72);
+    return "Workflow Execute · " + name;
+  }
   const title = String(it.title || "Tool").trim();
   return title.length > 64 ? title.slice(0, 62) + "…" : title;
 }
@@ -1905,7 +1938,8 @@ function imagesFromContent(content, out, seen) {
 
 function toolGroupKind(it) {
   const t = String(it.title || it.toolKind || "").toLowerCase();
-  if (/\bexecute\b|\bbash\b|\bshell\b|\brun_terminal\b|\bterminal_command\b/.test(t)) return "execute";
+  if (it?.workflow || t === "workflow") return null;
+  if (/\bbash\b|\bshell\b|\brun_terminal\b|\bterminal_command\b/.test(t)) return "execute";
   if (/\bsearch_replace\b|\bstr_replace\b|^edit\b|\bedits?\b|\bwrites?\b|\bwrite_file\b/.test(t)) return "edit";
   if (t === "search_tool" || /\bsearch_tool\b/.test(t)) return "mcp";
   if (/\bgrep\b|\bglob\b|\bsearch\b/.test(t)) return "search";
@@ -2092,8 +2126,29 @@ function lastContentItem() {
   return null;
 }
 
+const REMOTE_PREFIX_RE = /^\[Grok Remote(?:\s+Web(?:\s*[·•]\s*([^\]]*?))?)?\]\s*/i;
+function remoteOrigin(t) {
+  const raw = String(t || "");
+  const m = raw.match(REMOTE_PREFIX_RE);
+  if (!m) return { source: "pc", clientName: "" };
+  if (/^\[Grok Remote\s+Web/i.test(raw)) return { source: "web", clientName: String(m[1] || "").trim() };
+  return { source: "app", clientName: "" };
+}
 function stripRemotePrefix(t) {
-  return String(t || "").replace(/^\[Grok Remote\]\s*/i, "");
+  return String(t || "").replace(REMOTE_PREFIX_RE, "");
+}
+function remoteChip(it) {
+  if (it?.source === "web") {
+    const name = String(it.clientName || "").trim();
+    return `<span class="chip web">Remote Web${name ? " (" + escapeHtml(name) + ")" : ""}</span> `;
+  }
+  if (it?.source === "app") return `<span class="chip">Phone</span> `;
+  return "";
+}
+function remoteSendPrefix() {
+  if (NATIVE) return "[Grok Remote]";
+  const name = String(state.clientName || state.pair?.clientName || "").trim();
+  return name ? `[Grok Remote Web · ${name}]` : "[Grok Remote Web]";
 }
 
 function ensureWaiting(label) {
@@ -2257,10 +2312,10 @@ function absorbText(last, t) {
 function rememberPrompt(text, source) {
   const t = stripRemotePrefix(text).trim();
   if (!t) return;
-  const src = source === "app" ? "app" : "pc";
+  const src = source === "web" ? "web" : source === "app" ? "app" : "pc";
   const sid = state.sessionId || "";
   state.prompts = state.prompts.filter((p) => p.text !== t);
-  state.prompts.unshift({ text: t, source: src, sessionId: sid, local: true });
+  state.prompts.unshift({ text: t, source: src, clientName: src === "web" ? String(state.clientName || "") : "", sessionId: sid, local: true });
   if (state.prompts.length > 80) state.prompts.length = 80;
 }
 
@@ -2273,7 +2328,12 @@ function adoptPrompts(incoming) {
     const text = stripRemotePrefix(p?.text || "").trim();
     if (!text || seen.has(text)) return;
     seen.add(text);
-    out.push({ text, source: p.source === "app" ? "app" : "pc", sessionId: sid });
+    out.push({
+      text,
+      source: p.source === "web" ? "web" : p.source === "app" ? "app" : "pc",
+      clientName: p.source === "web" ? (p.clientName || "") : "",
+      sessionId: sid,
+    });
   };
   for (const p of incoming) push(p);
   for (const p of state.prompts || []) {
@@ -2284,7 +2344,8 @@ function adoptPrompts(incoming) {
 }
 
 function mergeUserText(t) {
-  const source = /^\[Grok Remote\]\s*/i.test(String(t || "")) ? "app" : "pc";
+  const origin = remoteOrigin(t);
+  const source = origin.source;
   const incoming = stripRemotePrefix(t);
   if (!incoming) return;
   const last = lastContentItem();
@@ -2300,7 +2361,7 @@ function mergeUserText(t) {
     last.at = last.at || Date.now();
     return;
   }
-  state.items.push({ kind: "user", text: incoming, source, at: Date.now() });
+  state.items.push({ kind: "user", text: incoming, source, clientName: origin.clientName, at: Date.now() });
   rememberPrompt(incoming, source);
 }
 
@@ -2597,6 +2658,7 @@ async function pollHistory(id) {
     }
     syncPlanBar();
     scheduleRender();
+    void loadWork(id);
   } catch {
     /* ignore */
   }
@@ -3474,6 +3536,7 @@ async function openSession(id) {
     }
     startLive(id);
     void loadMeta(id);
+    void loadWork(id);
     void loadPcQueue(id);
     syncHeader();
     if (!hist?.items?.length) renderThread();
@@ -3521,12 +3584,17 @@ const BUILTIN_CMDS = [
   { name: "recap", description: "Summarize this session", run: true },
   { name: "summarize", description: "Summarize this session", run: true },
   { name: "usage", description: "Context usage", run: "usage" },
+  { name: "context", description: "Context window", run: "usage" },
+  { name: "dashboard", description: "Session list", run: "dashboard" },
   { name: "session-info", description: "Session details", run: "info" },
   { name: "view-plan", description: "Show todos", run: "todos" },
   { name: "rename", description: "Rename session", run: "rename" },
   { name: "plan", description: "Plan mode" },
   { name: "auto", description: "Auto-approve safe tools" },
   { name: "always-approve", description: "Skip permission prompts" },
+  { name: "btw", description: "Ask without interrupting", run: "btw" },
+  { name: "loop", description: "Show or cancel a loop", run: "loop" },
+  { name: "goal", description: "Goal status", run: "goal" },
   { name: "model", description: "Switch model" },
   { name: "effort", description: "Reasoning effort" },
 ];
@@ -3682,6 +3750,29 @@ function showSessionInfo(snap) {
     });
   });
   $("infoCopyAll")?.addEventListener("click", () => copyText(text));
+  const alwaysOn = /always-approve|bypass/i.test(String(snap?.permissionMode || state.mode || ""));
+  if (alwaysOn) {
+    const off = document.createElement("button");
+    off.type = "button";
+    off.className = "ghost";
+    off.id = "infoAlwaysOff";
+    off.textContent = "Turn off always-allow";
+    $("sheetOpts")?.appendChild(off);
+    off.addEventListener("click", () => {
+      hideSheet();
+      void turnOffAlwaysAllow();
+    });
+  }
+  const revoke = document.createElement("button");
+  revoke.type = "button";
+  revoke.className = "ghost";
+  revoke.id = "infoRevoke";
+  revoke.textContent = "Revoke remembered allows";
+  $("sheetOpts")?.appendChild(revoke);
+  revoke.addEventListener("click", () => {
+    hideSheet();
+    void revokeRememberedAllows();
+  });
 }
 function renderChips() {
   const mode = $("chipMode");
@@ -4105,7 +4196,7 @@ async function runFork(sessionId) {
     newId = res.sessionId || "";
   } catch (err) {
     setSub("Fork via slash…");
-    await sendSlash("/fork");
+    await sendSlash("/fork --no-worktree");
   }
   await loadRoster();
   if (!newId) {
@@ -4484,6 +4575,12 @@ async function sendSlash(cmd) {
 
 async function applyMode(id) {
   const prev = state.mode;
+  if (id === "always-approve" && prev === "always-approve") {
+    state.mode = "ask";
+    renderChips();
+    await sendSlash("/always-approve");
+    return;
+  }
   state.mode = id;
   renderChips();
   const opt = MODE_OPTS.find((m) => m.id === id);
@@ -4511,7 +4608,7 @@ function mergedQueue() {
     origin: "pc",
     id: e.id,
     index: e.index != null ? e.index : i,
-    text: e.text || "",
+    text: stripRemotePrefix(e.text || ""),
     source: e.source || "pc",
     running: !!e.running,
   }));
@@ -4519,7 +4616,7 @@ function mergedQueue() {
     origin: "app",
     id: "local-" + i,
     index: i,
-    text: e.text || "",
+    text: stripRemotePrefix(e.text || ""),
     source: "app",
     images: e.images,
   }));
@@ -4701,7 +4798,7 @@ async function editQueued(row) {
     await cancelQueued(row);
     return;
   }
-  const text = String(row.text || "");
+  const text = stripRemotePrefix(String(row.text || ""));
   try {
     await queueAction("edit", row);
     const ta = $("prompt");
@@ -4849,12 +4946,22 @@ async function sendPrompt(text, opts = {}) {
     return;
   }
   const slash = /^\//.test(text) && !images.length;
+  if (slash && handleLocalSlash(text)) return;
   if (slash && /^\/rewind\b/i.test(text) && sessionBusy()) {
     setSub("This session is still busy. Rewind opens after the turn finishes.");
     return;
   }
   if (slash && /^\/compact\b/i.test(text) && compactAlreadyQueued()) {
     setSub("A compact is already queued.");
+    return;
+  }
+  if (/^\/btw(?:\s+|$)/i.test(text)) {
+    const question = text.replace(/^\/btw\s*/i, "").trim();
+    if (!question) {
+      showBtwSheet();
+      return;
+    }
+    await sendBtw(question);
     return;
   }
   const hear = !!(opts.hear || state._hearNextSend);
@@ -4868,14 +4975,15 @@ async function sendPrompt(text, opts = {}) {
     return;
   }
   const pendingImages = images.slice();
-  if (text && showHere) rememberPrompt(text, "app");
+  if (text && showHere) rememberPrompt(text, NATIVE ? "app" : "web");
   const sentAt = Date.now();
   if (showHere) {
     if (!slash) {
       state.items.push({
         kind: "user",
         text: text || "",
-        source: "app",
+        source: NATIVE ? "app" : "web",
+        clientName: NATIVE ? "" : String(state.clientName || state.pair?.clientName || ""),
         at: sentAt,
         images: pendingImages.map((img) => img.dataUrl).filter(Boolean).slice(0, 4),
       });
@@ -4890,7 +4998,8 @@ async function sendPrompt(text, opts = {}) {
   }
   state._prompting = true;
   try {
-    const outbound = slash ? text : (text.startsWith("[Grok Remote]") ? text : (text ? `[Grok Remote] ${text}` : "[Grok Remote]"));
+    const tag = remoteSendPrefix();
+    const outbound = slash ? text : (text.startsWith("[Grok Remote]") ? text : (text ? `${tag} ${text}` : tag));
     const prompt = promptParts(outbound, slash ? [] : pendingImages);
     const secret = state.pair?.secret || "";
     const httpRes = await fetch(
@@ -4900,6 +5009,7 @@ async function sendPrompt(text, opts = {}) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           text: outbound,
+          client: NATIVE ? "phone" : "web",
           images: slash ? [] : pendingImages.map((img) => ({ b64: img.b64, mime: img.mime || "image/png" })),
         }),
       }
@@ -4916,6 +5026,10 @@ async function sendPrompt(text, opts = {}) {
         startLive(sid);
         void pollHistory(sid);
         syncHeader();
+      }
+      if (showHere && !slash && !data.queued) {
+        const echoed = data.landed || await waitForPcEcho(sid, text, 8000);
+        if (!echoed) markUnsent(text, sentAt);
       }
       return;
     }
@@ -5366,6 +5480,11 @@ function showLock(on) {
   }
 }
 function maybeShowLock() {
+  if (isDesk()) {
+    state.unlocked = true;
+    showLock(false);
+    return;
+  }
   if (!pinConfigured()) {
     state.unlocked = true;
     showLock(false);
@@ -5531,6 +5650,7 @@ async function connect() {
     const pair = await pairRes.json();
     if (!pair.ws || !pair.secret) throw new Error("pair payload missing ws/secret");
     state.pair = pair;
+    state.clientName = pair.clientName || "";
     $("newCwd").value = pair.cwd || "";
     $("connInfo").textContent = `${pair.http}\nACP ${String(pair.ws).replace(/server-key=.*/, "server-key=…")}`;
     startAccountUsagePoll();
@@ -5752,7 +5872,7 @@ async function checkForAppUpdate() {
     if (data.grokBuild) setSplashVersions(data);
     const newer = compareSemver(data.latestVersion, APP_VERSION) > 0;
     const belowMin = compareSemver(APP_VERSION, data.minVersion || "0") < 0;
-    if (!newer && !belowMin) {
+    if (isDesk() || (!newer && !belowMin)) {
       hideUpdateBanner();
     } else {
       if (belowMin || data.forceUpdate) data.forceUpdate = true;
@@ -6188,11 +6308,16 @@ function bindUi() {
     if (el) chromeWatch.observe(el, { attributes: true, attributeFilter: ["class"] });
   });
   $("acctUsageBtn")?.addEventListener("click", () => {
+    if (isDesk()) {
+      $("usageCard")?.scrollIntoView({ block: "nearest" });
+      return;
+    }
     if (state.view !== "roster") showView("roster");
   });
   $("btnBack").addEventListener("click", () => { goBack(); });
   $("btnSettings").addEventListener("click", () => {
-    showView(state.view === "settings" ? "roster" : "settings");
+    if (state.view === "settings") showView(isDesk() && state.sessionId ? "thread" : "roster");
+    else showView("settings");
     if (state.view === "settings") { checkForAppUpdate(); loadChangelog(); }
   });
   $("btnNew").addEventListener("click", () => showView("new"));
@@ -6225,12 +6350,51 @@ function bindUi() {
     $("prompt").value = "";
     sendPrompt(text);
   });
-  $("prompt").addEventListener("input", () => { saveDraft(); void onPromptAtSuggest(); });
+  $("prompt").addEventListener("input", () => {
+    state._histWalk = null;
+    saveDraft();
+    void onPromptAtSuggest();
+    syncSlashFromPrompt();
+  });
   $("prompt").addEventListener("keydown", (e) => {
+    const slashOpen = $("slashList") && !$("slashList").classList.contains("hidden");
+    if (slashOpen && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      e.preventDefault();
+      moveSlashHighlight(e.key === "ArrowDown" ? 1 : -1);
+      return;
+    }
+    if (slashOpen && e.key === "Enter" && !e.shiftKey) {
+      const pick = $("slashList").querySelector("button.on") || $("slashList").querySelector("button");
+      if (pick) {
+        e.preventDefault();
+        pickSlashCommand(pick.getAttribute("data-name"));
+        return;
+      }
+    }
+    if (isDesk() && e.key === "ArrowUp" && !e.shiftKey && !slashOpen && (!$("prompt").value || state._histWalk != null)) {
+      e.preventDefault();
+      if (state._histWalk == null) state._histDraft = $("prompt").value;
+      stepPromptHistory(-1);
+      return;
+    }
+    if (isDesk() && e.key === "ArrowDown" && !e.shiftKey && state._histWalk != null && !slashOpen) {
+      e.preventDefault();
+      stepPromptHistory(1);
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       $("composer").requestSubmit();
     }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (closeDesktopPanels()) e.preventDefault();
+  });
+  DESK_MQ.addEventListener("change", () => {
+    syncDeskClass();
+    showView(state.view || "roster");
+    if (isDesk()) maybeShowLock();
   });
   $("thread")?.addEventListener("scroll", onThreadScroll, { passive: true });
   $("thread")?.addEventListener("touchstart", () => { state._ignoreScroll = false; }, { passive: true });
@@ -6338,40 +6502,11 @@ function bindUi() {
     hideSheet();
     $("atList")?.classList.add("hidden");
     const box = $("slashList");
-    const fromAcp = (state.commands || []).map((c) => ({ name: c.name, description: c.description || "" }));
-    const names = new Set(fromAcp.map((c) => c.name));
-    for (const bcmd of BUILTIN_CMDS) {
-      if (!names.has(bcmd.name)) fromAcp.push(bcmd);
-    }
-    const cmds = fromAcp.length ? fromAcp : BUILTIN_CMDS;
-    box.classList.toggle("hidden");
-    box.innerHTML = cmds.map((c) => `<button type="button" data-name="${escapeHtml(c.name)}">/${escapeHtml(c.name)} — ${escapeHtml(c.description || "")}</button>`).join("");
-    box.querySelectorAll("button").forEach((b) => {
-      b.addEventListener("click", () => {
-        const name = b.getAttribute("data-name");
-        const builtin = BUILTIN_CMDS.find((c) => c.name === name);
-        const run = builtin?.run || "";
-        const confirmMsg = builtin?.confirm || "";
-        box.classList.add("hidden");
-        if (run === "usage") { void loadMeta(state.sessionId).then(showUsageSheet); return; }
-        if (run === "info") { void loadMeta(state.sessionId).then((snap) => showSessionInfo(snap)); return; }
-        if (run === "todos") { showTodosSheet(); return; }
-        if (run === "rewind") { void showRewindSheet(); return; }
-        if (run === "compact") { showCompactSheet(); return; }
-        if (run === "fork") { confirmFork(); return; }
-        if (run === "export") { showExportSheet(); return; }
-        if (run === "copy") { copyText(lastAgentItem()?.text || ""); return; }
-        if (run === "remember") { showRememberSheet(); return; }
-        if (run === "rename") { openRenameSheet(state.sessionId, state.title || ""); return; }
-        if (run === true || run === "true") {
-          if (confirmMsg && !window.confirm(confirmMsg)) return;
-          void sendSlash("/" + name);
-          return;
-        }
-        $("prompt").value = "/" + name + " ";
-        $("prompt").focus();
-      });
-    });
+    const opening = box.classList.contains("hidden");
+    state._slashIdx = 0;
+    state._slashTyped = false;
+    renderSlashMenu("", opening);
+    if (!opening) box.classList.add("hidden");
   });
   $("btnHistory")?.addEventListener("click", () => {
     $("slashList").classList.add("hidden");
@@ -6526,6 +6661,363 @@ function bindUi() {
   });
 }
 
+function slashCommandList() {
+  const fromAcp = (state.commands || []).map((c) => ({ name: c.name, description: c.description || "" }));
+  const names = new Set(fromAcp.map((c) => c.name));
+  for (const bcmd of BUILTIN_CMDS) {
+    if (!names.has(bcmd.name)) fromAcp.push(bcmd);
+  }
+  return fromAcp.length ? fromAcp : BUILTIN_CMDS.slice();
+}
+function showDashboardList() {
+  if (isDesk()) {
+    $("search")?.focus();
+    setSub("Session list");
+    return;
+  }
+  showView("roster");
+}
+function handleLocalSlash(text) {
+  const m = String(text || "").trim().match(/^\/([a-z0-9-]+)\s*$/i);
+  if (!m) return false;
+  const name = m[1].toLowerCase();
+  if (name === "context" || name === "usage" || name === "cost") {
+    void loadMeta(state.sessionId).then(showUsageSheet);
+    return true;
+  }
+  if (name === "dashboard" || name === "sessions" || name === "agents-dashboard") {
+    showDashboardList();
+    return true;
+  }
+  if (name === "btw") {
+    showBtwSheet();
+    return true;
+  }
+  if (name === "loop" || name === "goal") {
+    void loadWork(state.sessionId).then(() => renderChatWork(true));
+    return true;
+  }
+  return false;
+}
+
+async function loadWork(id) {
+  if (!id) return null;
+  try {
+    const secret = state.pair?.secret || "";
+    const work = await fetch(
+      api("/api/sessions/" + encodeURIComponent(id) + "/work?secret=" + encodeURIComponent(secret)),
+      { cache: "no-store" }
+    ).then((r) => r.json());
+    if (state.sessionId === id) {
+      state.work = work;
+      renderChatWork();
+    }
+    return work;
+  } catch {
+    return null;
+  }
+}
+
+function renderChatWork(force) {
+  const box = $("chatWork");
+  if (!box) return;
+  const work = state.work || {};
+  const lines = [];
+  for (const sub of work.subagents || []) {
+    lines.push(`<p class="work-line">Subagent · ${escapeHtml(sub.title || "running")}</p>`);
+  }
+  for (const task of work.tasks || []) {
+    lines.push(`<p class="work-line">Background · ${escapeHtml(task.title || "command")}</p>`);
+  }
+  for (const flow of work.workflows || []) {
+    lines.push(`<p class="work-line">Workflow Execute · ${escapeHtml(flow.title || "run")}</p>`);
+  }
+  for (const loop of work.loops || []) {
+    const when = loop.nextFireAt ? " · next " + escapeHtml(String(loop.nextFireAt)) : "";
+    lines.push(`<p class="work-line">Loop ${escapeHtml(loop.id || "")}${when}${loop.prompt ? " · " + escapeHtml(loop.prompt) : ""} <button type="button" class="ghost loop-cancel" data-id="${escapeHtml(loop.id || "")}">Cancel</button></p>`);
+  }
+  if (work.goal) {
+    lines.push(`<p class="work-line">Goal ${escapeHtml(work.goal.status || "")}${work.goal.objective ? " · " + escapeHtml(work.goal.objective) : ""}</p>`);
+  }
+  if (!lines.length && !force) {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+    return;
+  }
+  const goalStatus = String(work.goal?.status || "").toLowerCase();
+  const actions = [];
+  if (work.goal) {
+    if (/pause/.test(goalStatus)) actions.push(`<button type="button" class="ghost" id="goalResume">Resume goal</button>`);
+    else actions.push(`<button type="button" class="ghost" id="goalPause">Pause goal</button>`);
+    actions.push(`<button type="button" class="ghost" id="goalStatus">Goal status</button>`);
+  } else if (force) {
+    actions.push(`<button type="button" class="ghost" id="goalStatus">Goal status</button>`);
+    lines.push(`<p class="work-line">No loop or goal is stored for this chat.</p>`);
+  }
+  box.innerHTML = lines.join("") + (actions.length ? `<div class="work-actions">${actions.join("")}</div>` : "");
+  box.classList.remove("hidden");
+  box.querySelectorAll(".loop-cancel").forEach((btn) => {
+    btn.addEventListener("click", () => { void cancelLoop(btn.getAttribute("data-id")); });
+  });
+  $("goalPause")?.addEventListener("click", () => { void goalAction("pause"); });
+  $("goalResume")?.addEventListener("click", () => { void goalAction("resume"); });
+  $("goalStatus")?.addEventListener("click", () => { void goalAction("status"); });
+}
+
+function showBtwSheet() {
+  openSheet("Side question", [], "", () => {});
+  $("sheetTitle").textContent = "Side question";
+  $("sheetOpts").innerHTML = `<p class="mute">This asks without interrupting the current turn. The answer stays in its own panel.</p>
+    <input id="btwQuestion" type="text" placeholder="also check the error handling" />
+    <button type="button" class="primary" id="btwGo">Ask</button>`;
+  $("btwGo")?.addEventListener("click", () => {
+    const question = $("btwQuestion")?.value.trim() || "";
+    hideSheet();
+    if (question) void sendBtw(question);
+  });
+  $("btwQuestion")?.focus();
+}
+
+async function sendBtw(question) {
+  const sid = state.sessionId;
+  if (!sid || !question) return;
+  const card = $("btwCard");
+  if (card) {
+    card.classList.remove("hidden");
+    card.innerHTML = `<p>Side question · ${escapeHtml(question)}</p><p class="mute">Waiting for the answer on the PC.</p>`;
+  }
+  try {
+    const secret = state.pair?.secret || "";
+    const res = await fetch(
+      api("/api/sessions/" + encodeURIComponent(sid) + "/btw?secret=" + encodeURIComponent(secret)),
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: question }) }
+    ).then((r) => r.json());
+    if (!res.ok) throw new Error(res.error || "side question failed");
+    setSub("Side question sent");
+    void watchBtwAnswer(sid, question);
+  } catch (err) {
+    if (card) card.innerHTML = `<p>Side question failed: ${escapeHtml(err.message)}</p>`;
+  }
+}
+
+async function watchBtwAnswer(sessionId, question) {
+  const card = $("btwCard");
+  const before = new Set((state.sessions || []).map((s) => s.sessionId));
+  const t0 = Date.now();
+  while (Date.now() - t0 < 45000 && state.sessionId === sessionId) {
+    await new Promise((r) => setTimeout(r, 1500));
+    await loadRoster();
+    const created = (state.sessions || []).find((s) => !before.has(s.sessionId));
+    if (!created) continue;
+    try {
+      const secret = state.pair?.secret || "";
+      const hist = await fetch(
+        api("/api/sessions/" + encodeURIComponent(created.sessionId) + "/history?secret=" + encodeURIComponent(secret)),
+        { cache: "no-store" }
+      ).then((r) => r.json());
+      const answer = [...(hist.items || [])].reverse().find((it) => it.kind === "agent" && it.text);
+      if (answer && card) {
+        card.innerHTML = `<p>Side question · ${escapeHtml(question)}</p><div class="md">${renderMarkdown(answer.text)}</div>`;
+        return;
+      }
+    } catch { /* keep waiting */ }
+  }
+  if (card && state.sessionId === sessionId) {
+    card.innerHTML = `<p>Side question · ${escapeHtml(question)}</p><p class="mute">The answer is on the PC. It is not part of this turn.</p>`;
+  }
+}
+
+async function goalAction(action) {
+  const sid = state.sessionId;
+  if (!sid) return;
+  try {
+    const secret = state.pair?.secret || "";
+    const res = await fetch(
+      api("/api/sessions/" + encodeURIComponent(sid) + "/goal?secret=" + encodeURIComponent(secret)),
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) }
+    ).then((r) => r.json());
+    if (!res.ok) throw new Error(res.error || "goal command failed");
+    setSub("Goal " + action);
+    void loadWork(sid);
+  } catch (err) {
+    setSub("Goal failed: " + err.message);
+  }
+}
+
+async function cancelLoop(id) {
+  const sid = state.sessionId;
+  if (!sid || !id) return;
+  try {
+    const secret = state.pair?.secret || "";
+    const res = await fetch(
+      api("/api/sessions/" + encodeURIComponent(sid) + "/loop?secret=" + encodeURIComponent(secret)),
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) }
+    ).then((r) => r.json());
+    if (!res.ok) throw new Error(res.error || "cancel failed");
+    setSub("Loop cancelled");
+    void loadWork(sid);
+  } catch (err) {
+    setSub("Loop cancel failed: " + err.message);
+  }
+}
+
+function markUnsent(text, sentAt) {
+  const needle = String(text || "").trim();
+  const item = [...state.items].reverse().find((it) => it.kind === "user" && String(it.text || "").trim() === needle && (!sentAt || Math.abs((it.at || 0) - sentAt) < 20000));
+  if (item) item.unsent = true;
+  const box = $("prompt");
+  if (box && !box.value.trim()) box.value = needle;
+  setSub("Unsent");
+  renderThread();
+}
+
+async function turnOffAlwaysAllow() {
+  if (state.mode !== "always-approve") {
+    setSub("Always-allow is already off");
+    return;
+  }
+  await applyMode("always-approve");
+}
+
+async function revokeRememberedAllows() {
+  const sid = state.sessionId;
+  if (!sid) return;
+  try {
+    const secret = state.pair?.secret || "";
+    const res = await fetch(
+      api("/api/sessions/" + encodeURIComponent(sid) + "/permissions?secret=" + encodeURIComponent(secret)),
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "revoke" }) }
+    ).then((r) => r.json());
+    if (!res.ok) throw new Error(res.error || "revoke failed");
+    setSub(res.removed?.length ? "Remembered allows revoked" : "No remembered allows");
+  } catch (err) {
+    setSub("Revoke failed: " + err.message);
+  }
+}
+function pickSlashCommand(name) {
+  const box = $("slashList");
+  box?.classList.add("hidden");
+  state._slashTyped = false;
+  if (/^\/[^\s]*$/.test($("prompt")?.value || "")) $("prompt").value = "";
+  const builtin = BUILTIN_CMDS.find((c) => c.name === name);
+  const run = builtin?.run || "";
+  const confirmMsg = builtin?.confirm || "";
+  if (run === "usage") { void loadMeta(state.sessionId).then(showUsageSheet); return; }
+  if (run === "info") { void loadMeta(state.sessionId).then((snap) => showSessionInfo(snap)); return; }
+  if (run === "todos") { showTodosSheet(); return; }
+  if (run === "rewind") { void showRewindSheet(); return; }
+  if (run === "compact") { showCompactSheet(); return; }
+  if (run === "fork") { confirmFork(); return; }
+  if (run === "export") { showExportSheet(); return; }
+  if (run === "copy") { copyText(lastAgentItem()?.text || ""); return; }
+  if (run === "remember") { showRememberSheet(); return; }
+  if (run === "rename") { openRenameSheet(state.sessionId, state.title || ""); return; }
+  if (run === "btw") { showBtwSheet(); return; }
+  if (run === "loop" || run === "goal") { void loadWork(state.sessionId).then(() => renderChatWork(true)); return; }
+  if (run === "dashboard") { showDashboardList(); return; }
+  if (run === true || run === "true") {
+    if (confirmMsg && !window.confirm(confirmMsg)) return;
+    void sendSlash("/" + name);
+    return;
+  }
+  $("prompt").value = "/" + name + " ";
+  $("prompt").focus();
+}
+function renderSlashMenu(filter, open) {
+  const box = $("slashList");
+  if (!box) return;
+  const q = String(filter || "").replace(/^\//, "").toLowerCase();
+  const cmds = slashCommandList().filter((c) => !q || String(c.name || "").toLowerCase().includes(q));
+  if (!cmds.length) {
+    box.classList.add("hidden");
+    state._slashIdx = 0;
+    return;
+  }
+  if (state._slashIdx == null || state._slashIdx >= cmds.length) state._slashIdx = 0;
+  box.innerHTML = cmds.map((c, i) => `<button type="button" data-name="${escapeHtml(c.name)}" class="${i === state._slashIdx ? "on" : ""}">/${escapeHtml(c.name)} — ${escapeHtml(c.description || "")}</button>`).join("");
+  box.querySelectorAll("button").forEach((b) => {
+    b.addEventListener("click", () => pickSlashCommand(b.getAttribute("data-name")));
+  });
+  if (open) box.classList.remove("hidden");
+}
+function syncSlashFromPrompt() {
+  if (!isDesk()) return;
+  const text = $("prompt")?.value || "";
+  if (!/^\/[^\s]*$/.test(text)) {
+    if (state._slashTyped) {
+      $("slashList")?.classList.add("hidden");
+      state._slashTyped = false;
+    }
+    return;
+  }
+  hideHist();
+  $("atList")?.classList.add("hidden");
+  state._slashTyped = true;
+  state._slashIdx = 0;
+  renderSlashMenu(text, true);
+}
+function stepPromptHistory(dir) {
+  const rows = state.prompts || [];
+  if (!rows.length) return;
+  if (state._histWalk == null) {
+    if (dir > 0) return;
+    state._histWalk = 0;
+  } else {
+    state._histWalk += dir < 0 ? 1 : -1;
+  }
+  if (state._histWalk < 0) state._histWalk = 0;
+  if (state._histWalk >= rows.length) {
+    state._histWalk = null;
+    $("prompt").value = state._histDraft || "";
+    return;
+  }
+  $("prompt").value = rows[state._histWalk].text || "";
+}
+function moveSlashHighlight(dir) {
+  const box = $("slashList");
+  if (!box || box.classList.contains("hidden")) return false;
+  const buttons = [...box.querySelectorAll("button")];
+  if (!buttons.length) return false;
+  state._slashIdx = (Number(state._slashIdx) || 0) + dir;
+  if (state._slashIdx < 0) state._slashIdx = buttons.length - 1;
+  if (state._slashIdx >= buttons.length) state._slashIdx = 0;
+  buttons.forEach((b, i) => b.classList.toggle("on", i === state._slashIdx));
+  buttons[state._slashIdx]?.scrollIntoView({ block: "nearest" });
+  return true;
+}
+function closeDesktopPanels() {
+  const photo = $("photoView");
+  if (photo && !photo.classList.contains("hidden")) {
+    photo.classList.add("hidden");
+    return true;
+  }
+  if ($("sheet") && !$("sheet").classList.contains("hidden")) {
+    hideSheet({ cancel: true });
+    return true;
+  }
+  if ($("planSheet") && !$("planSheet").classList.contains("hidden")) {
+    hidePlanSheet();
+    return true;
+  }
+  if ($("findBar") && !$("findBar").classList.contains("hidden")) {
+    hideFind();
+    return true;
+  }
+  const open = ["slashList", "atList", "histList"].some((id) => {
+    const el = $(id);
+    return el && !el.classList.contains("hidden");
+  });
+  if (open) {
+    hidePopovers();
+    state._slashTyped = false;
+    return true;
+  }
+  if (isDesk() && (state.view === "settings" || state.view === "new")) {
+    showView(state.sessionId ? "thread" : "roster");
+    return true;
+  }
+  return false;
+}
 function hideHist() {
   $("histList")?.classList.add("hidden");
 }
@@ -6548,8 +7040,8 @@ function toggleHist() {
     return;
   }
   box.innerHTML = rows.map((p, i) => {
-    const src = p.source === "app" ? "app" : "pc";
-    const label = src === "app" ? "App" : "PC";
+    const src = p.source === "web" ? "web" : p.source === "app" ? "app" : "pc";
+    const label = src === "web" ? (p.clientName ? "Remote Web (" + p.clientName + ")" : "Remote Web") : src === "app" ? "Phone" : "PC";
     return `<button type="button" data-i="${i}"><span class="src ${src}">${label}</span><span class="hist-text">${escapeHtml(p.text)}</span></button>`;
   }).join("");
   box.querySelectorAll("button").forEach((b) => {
@@ -6701,6 +7193,7 @@ if (window.Capacitor?.Plugins?.App) {
   });
 }
 
+syncDeskClass();
 bindUi();
 boot().catch((err) => {
   setSub("Connect failed: " + err.message);

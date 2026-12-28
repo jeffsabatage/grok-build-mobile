@@ -8,15 +8,17 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
+import dns from "node:dns/promises";
 import net from "node:net";
 import { spawn, spawnSync, execFile } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { AcpClient, extractSessionId } from "./lib/acp.mjs";
 import { detectLanIp, isTrustedLanPeer, listLanCandidates, normalizePeerIp } from "./lib/lan.mjs";
 import { attachAcpProxy } from "./lib/ws-proxy.mjs";
-import { buildHistory, buildMeta, findUpdatesFile, parseUpdateLine, renameSession, deleteSessionDir, readPlanMarkdown, readPlanState, listDiskSessions, appendPromptHistory, listRewindPoints, historyContainsPrompt, searchSessionText } from "./lib/history.mjs";
+import { buildHistory, buildMeta, findUpdatesFile, parseUpdateLine, renameSession, deleteSessionDir, readPlanMarkdown, readPlanState, listDiskSessions, appendPromptHistory, listRewindPoints, historyContainsPrompt, searchSessionText, stripRemotePrefix } from "./lib/history.mjs";
 import { listWorkspace, searchWorkspace } from "./lib/fs-browse.mjs";
 import { kickAcpBridge, bridgeHealthy, ACP_BRIDGE_HTTP_PORT, isLocalSystem, liveSessionAlive } from "./lib/leader.mjs";
+import { readSessionWork, permissionGrantFiles, revokePermissionGrants, copyForkAttachments } from "./lib/work.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = __dirname;
@@ -34,6 +36,30 @@ const ACP_PORT = Number(process.env.GROK_REMOTE_ACP_PORT || 2419);
 const DEFAULT_CWD = process.env.GROK_REMOTE_CWD || process.cwd();
 const BIND_HOST = process.env.GROK_REMOTE_BIND || "0.0.0.0";
 const STARTED_AT = Date.now();
+
+function shortComputerName(name) {
+  return String(name || "").split(".")[0].replace(/[^\w.-]/g, "").slice(0, 32);
+}
+
+async function peerComputerName(req, lanIp) {
+  const peer = normalizePeerIp(req.socket?.remoteAddress || "");
+  const self = new Set(["127.0.0.1", "::1", String(lanIp || "")]);
+  for (const row of listLanCandidates()) {
+    if (row?.addr) self.add(row.addr);
+  }
+  if (!peer || self.has(peer)) return shortComputerName(os.hostname()) || "this-pc";
+  try {
+    const names = await Promise.race([
+      dns.reverse(peer),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("dns timeout")), 400)),
+    ]);
+    const host = shortComputerName(names?.[0]);
+    if (host) return host;
+  } catch {
+    /* reverse DNS is optional on a home LAN */
+  }
+  return peer;
+}
 
 function readGrokBuildVersion() {
   try {
@@ -342,6 +368,7 @@ function normalizeSession(s) {
     lastTurnSummaryPromptId: s.lastTurnSummaryPromptId || s.last_turn_summary_prompt_id || "",
     lastCaption: s.lastCaption || "",
     subagents: s.subagents && Number(s.subagents.running) > 0 ? s.subagents : { running: 0, names: [] },
+    worktree: s.worktree || null,
     yolo: !!s.yolo,
     origin: s.origin || null,
   };
@@ -349,7 +376,14 @@ function normalizeSession(s) {
 
 async function refreshRoster() {
   try {
-    const disk = listDiskSessions().map(normalizeSession).filter(Boolean);
+    const disk = listDiskSessions().map((row) => {
+      const work = readSessionWork(row.sessionId);
+      if (work.subagentCount) {
+        row.subagents = { running: work.subagentCount, names: work.subagents.map((s) => s.title).slice(0, 3) };
+      }
+      row.worktree = work.worktree;
+      return normalizeSession(row);
+    }).filter(Boolean);
     const byId = new Map(disk.map((s) => [s.sessionId, s]));
     if (state.sidecar?.ready) {
       try {
@@ -364,6 +398,8 @@ async function refreshRoster() {
             title: s.title && s.title !== "Untitled" ? s.title : prev.title || s.title,
             lastTurnSummary: s.lastTurnSummary || prev.lastTurnSummary || "",
             lastCaption: s.lastCaption || prev.lastCaption || "",
+            worktree: s.worktree || prev.worktree || null,
+            subagents: s.subagents?.running ? s.subagents : prev.subagents || s.subagents,
           });
         }
       } catch (err) {
@@ -1200,17 +1236,34 @@ function handleApi(req, res, u, secret, lanIp) {
       sendJson(res, 403, { ok: false, error: "pairing is limited to the local network" });
       return true;
     }
-    sendJson(res, 200, {
-      v: 1,
-      host: lanIp,
-      httpPort: HTTP_PORT,
-      acpPort: ACP_PORT,
-      secret,
-      cwd: DEFAULT_CWD,
-      http: `http://${lanIp}:${HTTP_PORT}`,
-      ws: `ws://${lanIp}:${HTTP_PORT}/acp?server-key=${encodeURIComponent(secret)}`,
-      grokBuild: GROK_BUILD,
-      createdAt: new Date().toISOString(),
+    void peerComputerName(req, lanIp).then((clientName) => {
+      sendJson(res, 200, {
+        v: 1,
+        host: lanIp,
+        httpPort: HTTP_PORT,
+        acpPort: ACP_PORT,
+        secret,
+        cwd: DEFAULT_CWD,
+        http: `http://${lanIp}:${HTTP_PORT}`,
+        ws: `ws://${lanIp}:${HTTP_PORT}/acp?server-key=${encodeURIComponent(secret)}`,
+        grokBuild: GROK_BUILD,
+        clientName,
+        createdAt: new Date().toISOString(),
+      });
+    }).catch(() => {
+      sendJson(res, 200, {
+        v: 1,
+        host: lanIp,
+        httpPort: HTTP_PORT,
+        acpPort: ACP_PORT,
+        secret,
+        cwd: DEFAULT_CWD,
+        http: `http://${lanIp}:${HTTP_PORT}`,
+        ws: `ws://${lanIp}:${HTTP_PORT}/acp?server-key=${encodeURIComponent(secret)}`,
+        grokBuild: GROK_BUILD,
+        clientName: "",
+        createdAt: new Date().toISOString(),
+      });
     });
     return true;
   }
@@ -1321,8 +1374,15 @@ function handleApi(req, res, u, secret, lanIp) {
             return;
           }
           let outbound = text;
-          if (outbound && !outbound.startsWith("[Grok Remote]") && !outbound.startsWith("/")) {
-            outbound = "[Grok Remote] " + outbound;
+          const webSend = body.client === "web" || /^\[Grok Remote\s+Web/i.test(outbound);
+          if (outbound && !outbound.startsWith("/") && (webSend || !outbound.startsWith("[Grok Remote]"))) {
+            const bare = stripRemotePrefix(outbound) || outbound;
+            if (webSend) {
+              const clientName = await peerComputerName(req, lanIp);
+              outbound = clientName ? `[Grok Remote Web · ${clientName}] ${bare}` : `[Grok Remote Web] ${bare}`;
+            } else if (!outbound.startsWith("[Grok Remote]")) {
+              outbound = "[Grok Remote] " + outbound;
+            }
           }
           const prompt = [];
           if (outbound) prompt.push({ type: "text", text: outbound });
@@ -1436,6 +1496,121 @@ function handleApi(req, res, u, secret, lanIp) {
         meta.auth = authLabel();
       }
       sendJson(res, 200, meta);
+      return true;
+    }
+  }
+
+  {
+    const wm = u.pathname.match(/^\/api\/sessions\/([^/]+)\/work$/);
+    if (wm && req.method === "GET") {
+      sendJson(res, 200, readSessionWork(decodeURIComponent(wm[1])));
+      return true;
+    }
+  }
+
+  {
+    const gm = u.pathname.match(/^\/api\/sessions\/([^/]+)\/goal$/);
+    if (gm && req.method === "POST") {
+      const sessionId = decodeURIComponent(gm[1]);
+      readBody(req)
+        .then(async (body) => {
+          const action = String(body.action || "status").toLowerCase();
+          if (!["status", "pause", "resume", "clear"].includes(action)) {
+            sendJson(res, 400, { ok: false, error: "unknown goal action" });
+            return;
+          }
+          if (!liveSessionAlive(sessionId)) {
+            sendJson(res, 409, { ok: false, error: "no live PC window" });
+            return;
+          }
+          await injectViaBridge(sessionId, "/goal " + action);
+          sendJson(res, 200, { ok: true, action, goal: readSessionWork(sessionId).goal });
+        })
+        .catch((err) => sendJson(res, 500, { ok: false, error: err.message }));
+      return true;
+    }
+  }
+
+  {
+    const lm = u.pathname.match(/^\/api\/sessions\/([^/]+)\/loop$/);
+    if (lm && req.method === "POST") {
+      const sessionId = decodeURIComponent(lm[1]);
+      readBody(req)
+        .then(async (body) => {
+          const taskId = String(body.id || "").trim();
+          if (!taskId) {
+            sendJson(res, 400, { ok: false, error: "loop id required" });
+            return;
+          }
+          const acp = state.queueWatch?.ready ? state.queueWatch : null;
+          if (!acp) {
+            sendJson(res, 503, { ok: false, error: "scheduler control is not connected" });
+            return;
+          }
+          if (liveSessionAlive(sessionId) && state.gatewayAcpSession !== sessionId) {
+            // Do not session/resume an open TUI. The listen-only client can
+            // delete a scheduled task when the host accepts the method.
+          }
+          const result = await acp.request("x.ai/scheduler/delete", { sessionId, id: taskId, taskId }, { timeoutMs: 8000 });
+          sendJson(res, 200, { ok: true, result });
+        })
+        .catch((err) => sendJson(res, 500, { ok: false, error: err.message }));
+      return true;
+    }
+  }
+
+  {
+    const bm = u.pathname.match(/^\/api\/sessions\/([^/]+)\/btw$/);
+    if (bm && req.method === "POST") {
+      const sessionId = decodeURIComponent(bm[1]);
+      readBody(req)
+        .then(async (body) => {
+          const question = String(body.text || "").trim();
+          if (!question) {
+            sendJson(res, 400, { ok: false, error: "question required" });
+            return;
+          }
+          if (!liveSessionAlive(sessionId)) {
+            sendJson(res, 409, { ok: false, error: "no live PC window" });
+            return;
+          }
+          await injectViaBridge(sessionId, "/btw " + question.replace(/\s+/g, " "));
+          sendJson(res, 200, { ok: true, question });
+        })
+        .catch((err) => sendJson(res, 500, { ok: false, error: err.message }));
+      return true;
+    }
+  }
+
+  {
+    const pm = u.pathname.match(/^\/api\/sessions\/([^/]+)\/permissions$/);
+    if (pm && req.method === "GET") {
+      const sessionId = decodeURIComponent(pm[1]);
+      const files = permissionGrantFiles(sessionId).map((file) => path.basename(file));
+      sendJson(res, 200, { ok: true, files });
+      return true;
+    }
+    if (pm && req.method === "POST") {
+      const sessionId = decodeURIComponent(pm[1]);
+      readBody(req)
+        .then(async (body) => {
+          const action = String(body.action || "").toLowerCase();
+          if (action === "revoke") {
+            sendJson(res, 200, revokePermissionGrants(sessionId));
+            return;
+          }
+          if (action === "ask" || action === "off") {
+            if (!liveSessionAlive(sessionId)) {
+              sendJson(res, 409, { ok: false, error: "no live PC window" });
+              return;
+            }
+            await injectViaBridge(sessionId, "/always-approve");
+            sendJson(res, 200, { ok: true, mode: "ask" });
+            return;
+          }
+          sendJson(res, 400, { ok: false, error: "unknown permission action" });
+        })
+        .catch((err) => sendJson(res, 500, { ok: false, error: err.message }));
       return true;
     }
   }
@@ -1629,15 +1804,28 @@ function handleApi(req, res, u, secret, lanIp) {
       const sessionId = decodeURIComponent(fm[1]);
       readBody(req)
         .then(async () => {
-          const acp = await resumeGatewaySession(sessionId);
-          const result = await acp.request("x.ai/session/fork", { sessionId }, { timeoutMs: 30000 });
-          const newId =
-            extractSessionId(result) ||
-            result?.newSessionId ||
-            result?.session?.sessionId ||
-            null;
+          const before = new Set(listDiskSessions().map((s) => s.sessionId));
+          let newId = null;
+          if (liveSessionAlive(sessionId)) {
+            await injectViaBridge(sessionId, "/fork --no-worktree");
+            const t0 = Date.now();
+            while (!newId && Date.now() - t0 < 10000) {
+              await new Promise((r) => setTimeout(r, 400));
+              const created = listDiskSessions().find((s) => !before.has(s.sessionId));
+              if (created) newId = created.sessionId;
+            }
+          } else {
+            const acp = await resumeGatewaySession(sessionId);
+            const result = await acp.request("x.ai/session/fork", { sessionId }, { timeoutMs: 30000 });
+            newId =
+              extractSessionId(result) ||
+              result?.newSessionId ||
+              result?.session?.sessionId ||
+              null;
+          }
+          const copied = newId ? copyForkAttachments(sessionId, newId) : 0;
           refreshRoster();
-          sendJson(res, 200, { ok: true, sessionId: newId, result });
+          sendJson(res, 200, { ok: true, sessionId: newId, attachments: copied });
         })
         .catch((err) => sendJson(res, 500, { ok: false, error: err.message }));
       return true;

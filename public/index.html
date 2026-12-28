@@ -8,7 +8,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <title>Grok Remote</title>
   <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="stylesheet" href="styles.css?v=20261209b" />
+  <link rel="stylesheet" href="styles.css?v=20261228d" />
 </head>
 <body>
   <div id="connectOverlay" class="overlay splash hidden">
@@ -74,6 +74,10 @@
       <div id="usageCard" class="usage-card hidden"></div>
     </main>
 
+    <main id="deskEmpty" class="view hidden">
+      <div class="empty">Pick a chat on the left, or start a new one.</div>
+    </main>
+
     <main id="threadView" class="view hidden">
       <div id="threadTop" class="thread-chrome">
       <div class="jump-row">
@@ -86,6 +90,8 @@
         <button id="btnRead" class="ghost" type="button">Read aloud</button>
       </div>
       <button id="liveChip" class="live-chip hidden" type="button"></button>
+      <div id="chatWork" class="chat-work hidden"></div>
+      <div id="btwCard" class="btw-card hidden"></div>
       <input id="chatNote" class="chat-note" type="text" maxlength="200" placeholder="Private note, not sent" autocomplete="off" />
       <button id="btnCatchUp" class="catchup-jump hidden" type="button">Where you left off</button>
       <div id="findBar" class="find-bar hidden">
@@ -259,8 +265,8 @@
       </div>
     </div>
   </div>
-  <script>window.GROK_REMOTE_VERSION = "0.1.123";</script>
-  <script src="app.js?v=20261209d"></script>
+  <script>window.GROK_REMOTE_VERSION = "0.1.126";</script>
+  <script src="app.js?v=20261228d"></script>
 </body>
 </html>
 

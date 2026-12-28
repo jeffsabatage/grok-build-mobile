@@ -1,5 +1,34 @@
 [
   {
+    "version": "0.1.126",
+    "date": "2026-12-28",
+    "title": "Remote controls and send lookup",
+    "notes": [
+      "An open chat is found from the session lease when the active list misses.",
+      "The bridge restarts when the inject port stops answering.",
+      "Side questions, loops, goals, running work, and worktree marks are on the chat.",
+      "Always-allow can be turned off, a fork keeps attachments, and an unsent prompt is marked."
+    ]
+  },
+  {
+    "version": "0.1.125",
+    "date": "2026-12-28",
+    "title": "Phone or Remote Web tags",
+    "notes": [
+      "A phone send is tagged Phone.",
+      "A browser send is tagged Remote Web with that computer name."
+    ]
+  },
+  {
+    "version": "0.1.124",
+    "date": "2026-12-28",
+    "title": "Desktop browser on the LAN",
+    "notes": [
+      "A wide browser keeps the session list beside the chat.",
+      "Typing / opens the command list, and Up recalls this chat."
+    ]
+  },
+  {
     "version": "0.1.123",
     "date": "2026-12-09",
     "title": "Open the chat on the PC",
