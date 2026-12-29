@@ -440,6 +440,8 @@ button.usage-pill.hot { border-color: var(--bad); color: var(--bad); }
 }
 .turn-status #turnStatusLabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .turn-time { font-variant-numeric: tabular-nums; color: var(--mute); }
+.turn-status #turnStatusTotal,
+.turn-status #turnStatusTokens { flex-shrink: 0; }
 .turn-status #btnStop { padding: 6px 10px; }
 .chips {
   display: flex; gap: 6px; padding: 4px 10px 8px;

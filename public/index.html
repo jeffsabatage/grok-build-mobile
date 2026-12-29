@@ -8,7 +8,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <title>Grok Remote</title>
   <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="stylesheet" href="styles.css?v=20261228d" />
+  <link rel="stylesheet" href="styles.css?v=20261228h" />
 </head>
 <body>
   <div id="connectOverlay" class="overlay splash hidden">
@@ -118,6 +118,8 @@
         <span class="spin" aria-hidden="true"></span>
         <span id="turnStatusLabel">Waiting for response…</span>
         <span id="turnStatusTime" class="turn-time">0.0s</span>
+        <span id="turnStatusTotal" class="turn-time"></span>
+        <span id="turnStatusTokens" class="turn-time"></span>
         <button id="btnStop" type="button" class="ghost">Stop</button>
       </div>
       <div id="queueBox" class="queue hidden"></div>
@@ -265,8 +267,8 @@
       </div>
     </div>
   </div>
-  <script>window.GROK_REMOTE_VERSION = "0.1.126";</script>
-  <script src="app.js?v=20261228d"></script>
+  <script>window.GROK_REMOTE_VERSION = "0.1.130";</script>
+  <script src="app.js?v=20261228h"></script>
 </body>
 </html>
 

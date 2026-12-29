@@ -15,7 +15,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { AcpClient, extractSessionId } from "./lib/acp.mjs";
 import { detectLanIp, isTrustedLanPeer, listLanCandidates, normalizePeerIp } from "./lib/lan.mjs";
 import { attachAcpProxy } from "./lib/ws-proxy.mjs";
-import { buildHistory, buildMeta, findUpdatesFile, parseUpdateLine, renameSession, deleteSessionDir, readPlanMarkdown, readPlanState, listDiskSessions, appendPromptHistory, listRewindPoints, historyContainsPrompt, searchSessionText, stripRemotePrefix } from "./lib/history.mjs";
+import { buildHistory, buildMeta, findUpdatesFile, parseUpdateLine, renameSession, deleteSessionDir, readPlanMarkdown, readPlanState, listDiskSessions, appendPromptHistory, listRewindPoints, historyContainsPrompt, searchSessionText, stripRemotePrefix, liveSessionUpdatedAt } from "./lib/history.mjs";
 import { listWorkspace, searchWorkspace } from "./lib/fs-browse.mjs";
 import { kickAcpBridge, bridgeHealthy, ACP_BRIDGE_HTTP_PORT, isLocalSystem, liveSessionAlive } from "./lib/leader.mjs";
 import { readSessionWork, permissionGrantFiles, revokePermissionGrants, copyForkAttachments } from "./lib/work.mjs";
@@ -407,7 +407,16 @@ async function refreshRoster() {
       }
     }
     const sessions = [...byId.values()];
-    sessions.sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+    for (const s of sessions) {
+      s.updatedAt = liveSessionUpdatedAt(s.sessionId, s.updatedAt);
+      if (liveSessionAlive(s.sessionId)) s.resident = true;
+    }
+    sessions.sort((a, b) => {
+      const ao = a.resident || /^(live|working)$/i.test(String(a.activity || "")) ? 1 : 0;
+      const bo = b.resident || /^(live|working)$/i.test(String(b.activity || "")) ? 1 : 0;
+      if (ao !== bo) return bo - ao;
+      return (Date.parse(b.updatedAt || "") || 0) - (Date.parse(a.updatedAt || "") || 0);
+    });
     const prev = new Map(state.sessions.map((s) => [s.sessionId, s]));
     const firstPass = !state.rosterPrimed;
     if (!state.turnPromptId) state.turnPromptId = {};

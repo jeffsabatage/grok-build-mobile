@@ -1,5 +1,42 @@
 [
   {
+    "version": "0.1.130",
+    "date": "2026-12-28",
+    "title": "Session list by recent use",
+    "notes": [
+      "Open chats stay at the top of the session list.",
+      "The rest of the list is sorted by most recently used."
+    ]
+  },
+  {
+    "version": "0.1.129",
+    "date": "2026-12-28",
+    "title": "Live thought text and turn timer",
+    "notes": [
+      "While a turn is thinking, the chat shows the live thought paragraph.",
+      "Finished thoughts stay as Thought rows you can open.",
+      "Reopening the chat keeps the real turn start on the timer."
+    ]
+  },
+  {
+    "version": "0.1.128",
+    "date": "2026-12-28",
+    "title": "Live thought text in the chat",
+    "notes": [
+      "While a turn is thinking, the chat shows the live thought paragraph.",
+      "Finished thoughts stay as Thought rows you can open."
+    ]
+  },
+  {
+    "version": "0.1.127",
+    "date": "2026-12-28",
+    "title": "Live turn status in the chat",
+    "notes": [
+      "The chat shows the current step, a running timer, and the context count while a turn is going.",
+      "The open turn stays expanded so the latest steps stay visible."
+    ]
+  },
+  {
     "version": "0.1.126",
     "date": "2026-12-28",
     "title": "Remote controls and send lookup",

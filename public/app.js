@@ -543,6 +543,12 @@ function sessionWorking(s) {
   if (sessionNeedsYou(s)) return false;
   return /work|runn?ing|busy/i.test(a);
 }
+function sessionOpen(s) {
+  return !!(s?.resident || sessionWorking(s) || /^(live|working)$/i.test(String(s?.activity || "")));
+}
+function sessionRecency(s) {
+  return Date.parse(s?.updatedAt || s?.updated_at || "") || 0;
+}
 function agoLabel(ts) {
   if (!ts) return "";
   const n = Date.parse(ts) || Number(ts) || 0;
@@ -881,16 +887,10 @@ function renderRoster() {
     return sessionMatchesQuery(s, q);
   });
   rows = rows.slice().sort((a, b) => {
-    const an = sessionNeedsYou(a);
-    const bn = sessionNeedsYou(b);
-    if (an && !bn) return -1;
-    if (!an && bn) return 1;
-    const as = isStarred(a.sessionId);
-    const bs = isStarred(b.sessionId);
-    if (as && !bs) return -1;
-    if (!as && bs) return 1;
-    if (as && bs) return state.starred.indexOf(a.sessionId) - state.starred.indexOf(b.sessionId);
-    return 0;
+    const ao = sessionOpen(a) ? 1 : 0;
+    const bo = sessionOpen(b) ? 1 : 0;
+    if (ao !== bo) return bo - ao;
+    return sessionRecency(b) - sessionRecency(a);
   });
   renderWorkStrip();
   if (!rows.length) {
@@ -1486,7 +1486,7 @@ function currentThinkItem() {
   const items = state.items || [];
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i];
-    if (it.kind === "user" || it.kind === "agent" || it.kind === "compact") return null;
+    if (it.kind === "user" || it.kind === "agent" || it.kind === "compact" || it.kind === "tool" || it.kind === "task") return null;
     if (it.kind === "think") return it;
   }
   return null;
@@ -2176,6 +2176,8 @@ function startTurnClock() {
     if (!state.turn.active || state.view !== "thread") return;
     const tEl = $("turnStatusTime");
     if (tEl) tEl.textContent = fmtElapsed(Date.now() - (state.turn.phaseAt || state.turn.startedAt || Date.now()));
+    const total = $("turnStatusTotal");
+    if (total) total.textContent = fmtElapsed(Date.now() - (state.turn.startedAt || Date.now()));
   }, 200);
 }
 function stopTurnClock() {
@@ -2193,6 +2195,14 @@ function renderTurnStatus() {
   if (!on) return;
   $("turnStatusLabel").textContent = turnStatusLabel();
   $("turnStatusTime").textContent = fmtElapsed(Date.now() - (state.turn.phaseAt || state.turn.startedAt || Date.now()));
+  const total = $("turnStatusTotal");
+  if (total) total.textContent = fmtElapsed(Date.now() - (state.turn.startedAt || Date.now()));
+  const tokens = $("turnStatusTokens");
+  if (tokens) {
+    const used = Number(state.usage?.tokensUsed || 0);
+    tokens.textContent = used > 0 ? Math.floor(used / 1000) + "k" : "";
+  }
+  if (state.view === "thread") setSub(turnStatusLabel());
 }
 function liveCompact() {
   const items = state.items || [];
@@ -2213,7 +2223,10 @@ function turnStatusLabel() {
   const running = (state.items || []).filter(toolStillRunning);
   const edits = running.filter((it) => toolGroupKind(it) === "edit" || it.diff?.length);
   if (edits.length) return "Writing edit (" + edits.length + ")…";
-  if (running.length) return runStatusLabel(running[running.length - 1]);
+  if (running.length) {
+    const it = running[running.length - 1];
+    return String(it.blurb || "").trim() || runStatusLabel(it);
+  }
   if (liveCompact()) return "Compacting...";
   if (state.turn?.phase === "thinking" || currentThinkItem()) return "Thinking...";
   return state.turn?.label || "Waiting for response…";
@@ -2228,12 +2241,20 @@ function resumeTurnFromItems() {
   else if (compact) noteActivity("compact", "Compacting…", compact.startedAt);
   else if (currentThinkItem()) noteActivity("thinking", "Thinking…");
 }
+function adoptLiveTurn(live) {
+  if (!live?.active) return false;
+  state.turn = state.turn || {};
+  const started = Number(live.startedAt) || 0;
+  if (started && (!state.turn.startedAt || started < state.turn.startedAt)) state.turn.startedAt = started;
+  noteActivity(live.phase || "thinking", live.label || "Thinking...");
+  return true;
+}
 function noteActivity(phase, label, at) {
   const now = Date.now();
   if (!state.turn) state.turn = {};
   if (!state.turn.active) {
     state.turn.active = true;
-    state.turn.startedAt = Number(at) || now;
+    if (!state.turn.startedAt) state.turn.startedAt = Number(at) || now;
     startTurnClock();
   }
   if (state.turn.phase !== phase || state.turn.label !== label) {
@@ -2613,7 +2634,7 @@ function startLive(id) {
     ticks++;
     if (state.view === "thread" && ticks % 4 === 0) void loadMeta(id);
     if (state.view === "thread" && ticks % 2 === 0) void loadPcQueue(id);
-    if (!state.liveOn || ticks % 4 === 0) void pollHistory(id);
+    if (!state.liveOn || ticks % 2 === 0 || state.turn?.active) void pollHistory(id);
   }, 2000);
 }
 
@@ -2635,9 +2656,18 @@ async function pollHistory(id) {
     }
     const lastHist = hist.items[hist.items.length - 1];
     const lastCur = cur[cur.length - 1];
-    const histKey = (lastHist?.kind || "") + ":" + (lastHist?.text || lastHist?.title || "") + ":" + hist.items.length;
-    const curKey = (lastCur?.kind || "") + ":" + (lastCur?.text || lastCur?.title || "") + ":" + cur.length;
-    if (histKey === curKey) return;
+    const lastThink = [...hist.items].reverse().find((it) => it.kind === "think");
+    const curThink = [...cur].reverse().find((it) => it.kind === "think");
+    const histKey = (lastHist?.kind || "") + ":" + (lastHist?.text || lastHist?.title || lastHist?.status || "") + ":" + hist.items.length + ":" + String(lastThink?.text || "");
+    const curKey = (lastCur?.kind || "") + ":" + (lastCur?.text || lastCur?.title || lastCur?.status || "") + ":" + cur.length + ":" + String(curThink?.text || "");
+    if (histKey === curKey) {
+      if (hist.live?.active) {
+        adoptLiveTurn(hist.live);
+      } else if (state.turn?.active && !state.items.some(toolStillRunning)) {
+        endTurn({ notify: false });
+      }
+      return;
+    }
     const histAt = Number(lastHist?.at || lastHist?.startedAt || lastHist?.endedAt) || 0;
     const curAt = Number(lastCur?.at || lastCur?.startedAt || lastCur?.endedAt) || 0;
     if (hist.items.length < cur.length && lastCur && lastCur.kind === "user" && histAt && curAt && histAt < curAt) return;
@@ -2647,12 +2677,13 @@ async function pollHistory(id) {
     })));
     if (Array.isArray(hist.prompts)) adoptPrompts(hist.prompts);
     const newest = hist.items[hist.items.length - 1];
-    const newestAt = Number(newest?.at || newest?.startedAt || newest?.endedAt) || 0;
-    if (newest?.kind === "agent" && state._userTurnAt && newestAt >= state._userTurnAt - 1000) {
-      endTurn({ notify: false });
-      maybeHearReply(id, newest.text);
+    if (hist.live?.active) {
+      adoptLiveTurn(hist.live);
     } else if (newest?.kind === "tool" && (isPlanExitTool(newest.title) || isPlanExitTool(newest.toolKind))) {
       noteActivity("waiting", "Review the plan");
+    } else if (state.turn?.active && !turnStillGoing()) {
+      endTurn({ notify: false });
+      if (newest?.kind === "agent") maybeHearReply(id, newest.text);
     } else {
       resumeTurnFromItems();
     }
@@ -3527,7 +3558,7 @@ async function openSession(id) {
       if (Array.isArray(hist.prompts)) adoptPrompts(hist.prompts);
       if (Array.isArray(hist.todos)) state.todos = hist.todos;
       state.catchUpIndex = findCatchUp(id);
-      resumeTurnFromItems();
+      if (!adoptLiveTurn(hist.live)) resumeTurnFromItems();
       renderThread();
       scrollThreadToEnd(true);
       if (!(state.catchUpIndex >= 0)) markSeen(id);
