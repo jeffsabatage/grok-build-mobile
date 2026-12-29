@@ -1,5 +1,117 @@
 [
   {
+    "version": "0.1.130",
+    "date": "2026-12-28",
+    "title": "Session list by recent use",
+    "notes": [
+      "Open chats stay at the top of the session list.",
+      "The rest of the list is sorted by most recently used."
+    ]
+  },
+  {
+    "version": "0.1.129",
+    "date": "2026-12-28",
+    "title": "Live thought text and turn timer",
+    "notes": [
+      "While a turn is thinking, the chat shows the live thought paragraph.",
+      "Finished thoughts stay as Thought rows you can open.",
+      "Reopening the chat keeps the real turn start on the timer."
+    ]
+  },
+  {
+    "version": "0.1.128",
+    "date": "2026-12-28",
+    "title": "Live thought text in the chat",
+    "notes": [
+      "While a turn is thinking, the chat shows the live thought paragraph.",
+      "Finished thoughts stay as Thought rows you can open."
+    ]
+  },
+  {
+    "version": "0.1.127",
+    "date": "2026-12-28",
+    "title": "Live turn status in the chat",
+    "notes": [
+      "The chat shows the current step, a running timer, and the context count while a turn is going.",
+      "The open turn stays expanded so the latest steps stay visible."
+    ]
+  },
+  {
+    "version": "0.1.126",
+    "date": "2026-12-28",
+    "title": "Remote controls and send lookup",
+    "notes": [
+      "An open chat is found from the session lease when the active list misses.",
+      "The bridge restarts when the inject port stops answering.",
+      "Side questions, loops, goals, running work, and worktree marks are on the chat.",
+      "Always-allow can be turned off, a fork keeps attachments, and an unsent prompt is marked."
+    ]
+  },
+  {
+    "version": "0.1.125",
+    "date": "2026-12-28",
+    "title": "Phone or Remote Web tags",
+    "notes": [
+      "A phone send is tagged Phone.",
+      "A browser send is tagged Remote Web with that computer name."
+    ]
+  },
+  {
+    "version": "0.1.124",
+    "date": "2026-12-28",
+    "title": "Desktop browser on the LAN",
+    "notes": [
+      "A wide browser keeps the session list beside the chat.",
+      "Typing / opens the command list, and Up recalls this chat."
+    ]
+  },
+  {
+    "version": "0.1.123",
+    "date": "2026-12-09",
+    "title": "Open the chat on the PC",
+    "notes": [
+      "Starting a chat opens it in a Grok window on the computer.",
+      "Continuing a chat brings that same session up on the computer."
+    ]
+  },
+  {
+    "version": "0.1.122",
+    "date": "2026-12-09",
+    "title": "History stays in this chat",
+    "notes": [
+      "Command history lists only the prompts from the open chat.",
+      "Prompts from other sessions no longer appear in that list."
+    ]
+  },
+  {
+    "version": "0.1.121",
+    "date": "2026-12-09",
+    "title": "Live PC header",
+    "notes": [
+      "The message box shows the live folder, context window, and Dashboard chip from the open PC chat.",
+      "The model line shows Grok 4.7 (high) and always-approve when that is the mode on the PC."
+    ]
+  },
+  {
+    "version": "0.1.120",
+    "date": "2026-12-09",
+    "title": "Session info like the PC",
+    "notes": [
+      "The message box lists the folder, Grok build, model, context, and sandbox.",
+      "Tap that line for the same details as /session-info on the PC. Tap a row to copy it."
+    ]
+  },
+  {
+    "version": "0.1.119",
+    "date": "2026-12-08",
+    "title": "Live models and tool pictures",
+    "notes": [
+      "The model list comes from this PC's account and refreshes when you open it.",
+      "Pictures that come back inside a tool result open in the photo viewer.",
+      "Rewind waits until the current turn finishes. Compact is refused when one is already waiting."
+    ]
+  },
+  {
     "version": "0.1.118",
     "date": "2026-11-25",
     "title": "Panels return when you turn around",

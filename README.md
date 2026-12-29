@@ -11,7 +11,7 @@ npm install
 node server.mjs
 ```
 
-Then open `http://<pc-lan-ip>:2420/` from the phone (or sideload the APK).
+Then open `http://<pc-lan-ip>:2420/` from the phone (or sideload the APK). Another computer on the same LAN can open that same address in a browser. A wide window keeps the session list beside the chat. A phone send is tagged Phone. A browser send is tagged Remote Web with that computer's name.
 
 Optional environment:
 
@@ -54,4 +54,4 @@ Gateway update endpoints:
 
 ## What it can do
 
-Session roster, history, live tail, send prompts, tool cards, plan approval, slash commands, file attach, voice, and LAN notifications.
+Session roster, history, live tail, send prompts, tool cards, plan approval, slash commands, file attach, voice, and LAN notifications. An open chat is found from the session lease when the active-session list misses. The chat can show running subagents, background commands, workflow runs, loop next-fire times, and goal status. A side question uses `/btw` and stays off the main turn.

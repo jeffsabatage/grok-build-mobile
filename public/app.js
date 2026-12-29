@@ -11,6 +11,7 @@ const NATIVE = /^(android|ios)$/i.test(String(window.Capacitor?.getPlatform?.() 
 const state = {
   gateway: "",
   pair: null,
+  clientName: "",
   acp: null,
   sessions: [],
   commands: [],
@@ -232,17 +233,35 @@ function syncHeader(sub) {
   else if (state.view === "thread") $("subTitle").textContent = connectionLabel();
 }
 function setSub(text) { $("subTitle").textContent = text; }
+function markOpenRoster() {
+  $("roster")?.querySelectorAll(".row-wrap").forEach((wrap) => {
+    wrap.classList.toggle("on", wrap.getAttribute("data-id") === state.sessionId);
+  });
+}
+const DESK_MQ = window.matchMedia("(min-width: 900px)");
+function isDesk() {
+  return !NATIVE && DESK_MQ.matches;
+}
+function syncDeskClass() {
+  const on = isDesk();
+  document.documentElement.classList.toggle("desk", on);
+  $("app")?.classList.toggle("desk", on);
+}
 function showView(name) {
   state.view = name;
-  $("rosterView").classList.toggle("hidden", name !== "roster");
+  syncDeskClass();
+  const desk = isDesk();
+  $("rosterView").classList.toggle("hidden", desk ? false : name !== "roster");
   $("threadView").classList.toggle("hidden", name !== "thread");
   $("settingsView").classList.toggle("hidden", name !== "settings");
   $("newView").classList.toggle("hidden", name !== "new");
-  $("btnBack").classList.toggle("hidden", name === "roster");
-  $("btnNew").classList.toggle("hidden", name === "thread");
+  $("deskEmpty")?.classList.toggle("hidden", !(desk && name === "roster"));
+  $("btnBack").classList.toggle("hidden", desk ? (name !== "settings" && name !== "new") : name === "roster");
+  $("btnNew").classList.toggle("hidden", desk ? false : name === "thread");
   $("btnFind")?.classList.toggle("hidden", name !== "thread");
   if (name !== "thread") hideFind();
   setStreamFocus(false);
+  markOpenRoster();
   state._chromeAcc = 0;
   state._chromeDir = 0;
   state._chromeY = 0;
@@ -403,7 +422,7 @@ function showCachedTranscript(id) {
   const cached = state.transcripts?.get(id);
   if (!cached?.items?.length) return false;
   state.items = cached.items.map((it) => ({ ...it }));
-  if (cached.prompts) state.prompts = cached.prompts.slice();
+  if (cached.prompts) state.prompts = cached.prompts.filter((p) => p && p.sessionId === id).slice();
   if (cached.todos) state.todos = cached.todos;
   state.catchUpIndex = findCatchUp(id);
   renderThread();
@@ -455,6 +474,10 @@ function goBack() {
     return true;
   }
   if (state.view === "thread" || state.view === "settings" || state.view === "new") {
+    if (isDesk() && (state.view === "settings" || state.view === "new")) {
+      showView(state.sessionId ? "thread" : "roster");
+      return true;
+    }
     if (state.view === "thread") {
       rememberPlace();
       cacheTranscript(state.sessionId);
@@ -481,6 +504,11 @@ function goBack() {
   return false;
 }
 
+function worktreeChip(s) {
+  const label = String(s?.worktree?.label || "").trim();
+  if (!label) return "";
+  return `<span class="chip tree" title="${escapeHtml(s.worktree.path || label)}">Worktree</span>`;
+}
 function subagentChip(s) {
   const n = Number(s?.subagents?.running || 0);
   if (!n) return "";
@@ -514,6 +542,12 @@ function sessionWorking(s) {
   const a = String(s?.activity || "");
   if (sessionNeedsYou(s)) return false;
   return /work|runn?ing|busy/i.test(a);
+}
+function sessionOpen(s) {
+  return !!(s?.resident || sessionWorking(s) || /^(live|working)$/i.test(String(s?.activity || "")));
+}
+function sessionRecency(s) {
+  return Date.parse(s?.updatedAt || s?.updated_at || "") || 0;
 }
 function agoLabel(ts) {
   if (!ts) return "";
@@ -853,16 +887,10 @@ function renderRoster() {
     return sessionMatchesQuery(s, q);
   });
   rows = rows.slice().sort((a, b) => {
-    const an = sessionNeedsYou(a);
-    const bn = sessionNeedsYou(b);
-    if (an && !bn) return -1;
-    if (!an && bn) return 1;
-    const as = isStarred(a.sessionId);
-    const bs = isStarred(b.sessionId);
-    if (as && !bs) return -1;
-    if (!as && bs) return 1;
-    if (as && bs) return state.starred.indexOf(a.sessionId) - state.starred.indexOf(b.sessionId);
-    return 0;
+    const ao = sessionOpen(a) ? 1 : 0;
+    const bo = sessionOpen(b) ? 1 : 0;
+    if (ao !== bo) return bo - ao;
+    return sessionRecency(b) - sessionRecency(a);
   });
   renderWorkStrip();
   if (!rows.length) {
@@ -884,7 +912,7 @@ function renderRoster() {
     const star = isStarred(id);
     const hid = isHiddenSession(id);
     return `
-    <div class="row-wrap${star ? " starred" : ""}${hid ? " hidden-row" : ""}" data-id="${escapeHtml(id)}">
+    <div class="row-wrap${star ? " starred" : ""}${hid ? " hidden-row" : ""}${state.sessionId === id ? " on" : ""}" data-id="${escapeHtml(id)}">
       <div class="swipe-actions">
         <button class="swipe-hide" type="button">${hid ? "Show" : "Hide"}</button>
         <button class="swipe-rename" type="button">Rename</button>
@@ -893,7 +921,7 @@ function renderRoster() {
       <div class="row-front">
         <div class="row" role="button">
           <div class="row-main">
-            <div class="title">${activityChip(s)}${subagentChip(s)}${s.planMode === "plan" ? `<span class="chip plan">Plan</span>` : ""}${isFollowed(s.sessionId) ? `<span class="chip work">Follow</span>` : ""}${isMuted(s.sessionId) ? `<span class="chip">Muted</span>` : ""}${escapeHtml(s.title || "Untitled")}</div>
+            <div class="title">${activityChip(s)}${subagentChip(s)}${worktreeChip(s)}${s.planMode === "plan" ? `<span class="chip plan">Plan</span>` : ""}${isFollowed(s.sessionId) ? `<span class="chip work">Follow</span>` : ""}${isMuted(s.sessionId) ? `<span class="chip">Muted</span>` : ""}${escapeHtml(s.title || "Untitled")}</div>
             <div class="meta">${chatNoteText(id) ? `<span class="row-note">${escapeHtml(chatNoteText(id))}</span>` : ""}${hasDraft(id) ? "Draft · " : ""}${escapeHtml(s.lastTurnSummary || s.cwd || "")}</div>
           </div>
           <button class="row-star${star ? " on" : ""}" type="button" title="${star ? "Unpin" : "Pin"}" aria-label="${star ? "Unpin" : "Pin"}">${star ? "\u2605" : "\u2606"}</button>
@@ -1173,7 +1201,7 @@ function streamChromeHeight() {
 function setStreamFocus(on) {
   const app = document.getElementById("app");
   if (!app) return;
-  const next = !!on && state.view === "thread";
+  const next = !!on && state.view === "thread" && !isDesk();
   const had = app.classList.contains("stream-focus");
   // Showing the panels shrinks the stream and the browser moves scrollTop.
   // Ignore that movement so the panels do not hide again on their own.
@@ -1458,7 +1486,7 @@ function currentThinkItem() {
   const items = state.items || [];
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i];
-    if (it.kind === "user" || it.kind === "agent" || it.kind === "compact") return null;
+    if (it.kind === "user" || it.kind === "agent" || it.kind === "compact" || it.kind === "tool" || it.kind === "task") return null;
     if (it.kind === "think") return it;
   }
   return null;
@@ -1562,12 +1590,13 @@ function renderThread() {
     }
     if (it.kind === "user") {
       const time = fmtClock(it.at);
-      const phone = it.source === "app" ? `<span class="chip">Phone</span> ` : "";
+      const phone = remoteChip(it);
+      const unsent = it.unsent ? `<span class="chip unsent">Unsent</span> ` : "";
       const photos = (it.images || []).length
         ? `<div class="chat-photos">${it.images.map((_, n) => `<button type="button" class="chat-photo" data-i="${it._i}" data-n="${n}"><img alt=""></button>`).join("")}</div>`
         : "";
       const body = it.text && it.text !== "(image)" ? escapeHtml(it.text) : "";
-      return `${catchUpDivider(it)}<div class="bubble user" data-i="${it._i}">${phone}${photos}${body}${time ? `<div class="msg-time">${escapeHtml(time)}</div>` : ""}</div>`;
+      return `${catchUpDivider(it)}<div class="bubble user" data-i="${it._i}">${phone}${unsent}${photos}${body}${time ? `<div class="msg-time">${escapeHtml(time)}</div>` : ""}</div>`;
     }
     if (it.kind === "agent") {
       const time = fmtClock(it.at);
@@ -1844,13 +1873,22 @@ function toolLineLabel(it) {
     return 'Search "' + pat + '"';
   }
   if (kind === "edit") return "Edit " + (file || "a file");
+  if (it.workflow || String(it.toolKind || "") === "workflow") {
+    const name = String(it.blurb || it.detail || "run").slice(0, 72);
+    return "Workflow Execute · " + name;
+  }
   const title = String(it.title || "Tool").trim();
   return title.length > 64 ? title.slice(0, 62) + "…" : title;
 }
 function renderToolRow(it) {
   if (it.hidden) return "";
   const m = toolMark(it);
-  if (it.diff?.length) return editDiffHtml(it);
+  if (it.diff?.length) {
+    const shots = (it.images || []).length
+      ? `<div class="chat-photos">${it.images.map((_, n) => `<button type="button" class="chat-photo" data-i="${it._i}" data-n="${n}"><img alt=""></button>`).join("")}</div>`
+      : "";
+    return editDiffHtml(it) + shots;
+  }
   const failed = /fail|error/i.test(String(it.status || ""));
   const retry = failed
     ? `<button type="button" class="retry-btn" data-i="${it._i}">Retry</button>`
@@ -1861,12 +1899,47 @@ function renderToolRow(it) {
   const body = detail && detail !== plain && detail !== label ? escapeHtml(detail) : "";
   const key = "tool:" + (it.id || it._i);
   const running = !/complete|success|ok|done|fail|error/i.test(String(it.status || ""));
-  return `${catchUpDivider(it)}${diamondBlock(key, label, body, running, m.cls, detail || plain, running, it._i)}${retry}`;
+  const photos = (it.images || []).length
+    ? `<div class="chat-photos">${it.images.map((_, n) => `<button type="button" class="chat-photo" data-i="${it._i}" data-n="${n}"><img alt=""></button>`).join("")}</div>`
+    : "";
+  return `${catchUpDivider(it)}${diamondBlock(key, label, body, running, m.cls, detail || plain, running, it._i)}${photos}${retry}`;
+}
+function imagesFromContent(content, out, seen) {
+  if (!content || out.length >= 4) return;
+  if (typeof content === "string") {
+    const s = content.trim();
+    if ((s.startsWith("{") || s.startsWith("[")) && s.length < 2000000) {
+      try { imagesFromContent(JSON.parse(s), out, seen); } catch { /* not json */ }
+    }
+    return;
+  }
+  if (typeof content !== "object") return;
+  if (!seen) seen = new Set();
+  if (seen.has(content)) return;
+  seen.add(content);
+  if (Array.isArray(content)) {
+    content.forEach((part) => imagesFromContent(part, out, seen));
+    return;
+  }
+  const type = String(content.type || "");
+  const mime = content.mimeType || content.mime || content.source?.media_type || "image/jpeg";
+  const data = content.data || content.base64 || content.source?.data || "";
+  if ((type === "image" || type === "image_url" || content.source?.type === "base64") && data) {
+    const raw = String(data).replace(/^data:[^,]*,/, "");
+    if (raw.length > 80 && raw.length < 1500000) out.push(`data:${mime};base64,${raw}`);
+  }
+  const url = content.image_url?.url || (type === "image_url" ? content.url : "") || "";
+  if (typeof url === "string" && (url.startsWith("data:image/") || url.startsWith("https://")) && !out.includes(url)) {
+    out.push(url);
+  }
+  if (content.content) imagesFromContent(content.content, out, seen);
+  if (content.parts) imagesFromContent(content.parts, out, seen);
 }
 
 function toolGroupKind(it) {
   const t = String(it.title || it.toolKind || "").toLowerCase();
-  if (/\bexecute\b|\bbash\b|\bshell\b|\brun_terminal\b|\bterminal_command\b/.test(t)) return "execute";
+  if (it?.workflow || t === "workflow") return null;
+  if (/\bbash\b|\bshell\b|\brun_terminal\b|\bterminal_command\b/.test(t)) return "execute";
   if (/\bsearch_replace\b|\bstr_replace\b|^edit\b|\bedits?\b|\bwrites?\b|\bwrite_file\b/.test(t)) return "edit";
   if (t === "search_tool" || /\bsearch_tool\b/.test(t)) return "mcp";
   if (/\bgrep\b|\bglob\b|\bsearch\b/.test(t)) return "search";
@@ -1943,7 +2016,7 @@ function groupedItems(items) {
   };
   for (const it of items) {
     if (it.hidden) continue;
-    const rawKind = it.kind === "tool" && !(it.diff && it.diff.length) ? toolGroupKind(it) : null;
+    const rawKind = it.kind === "tool" && !(it.diff && it.diff.length) && !(it.images && it.images.length) ? toolGroupKind(it) : null;
     const k = rawKind === "read" || rawKind === "search" || rawKind === "mcp" ? "lookup" : rawKind === "execute" ? (it.blurb ? null : "ran") : rawKind;
     if (k && bufKey === k) buf.push(it);
     else {
@@ -2053,8 +2126,29 @@ function lastContentItem() {
   return null;
 }
 
+const REMOTE_PREFIX_RE = /^\[Grok Remote(?:\s+Web(?:\s*[·•]\s*([^\]]*?))?)?\]\s*/i;
+function remoteOrigin(t) {
+  const raw = String(t || "");
+  const m = raw.match(REMOTE_PREFIX_RE);
+  if (!m) return { source: "pc", clientName: "" };
+  if (/^\[Grok Remote\s+Web/i.test(raw)) return { source: "web", clientName: String(m[1] || "").trim() };
+  return { source: "app", clientName: "" };
+}
 function stripRemotePrefix(t) {
-  return String(t || "").replace(/^\[Grok Remote\]\s*/i, "");
+  return String(t || "").replace(REMOTE_PREFIX_RE, "");
+}
+function remoteChip(it) {
+  if (it?.source === "web") {
+    const name = String(it.clientName || "").trim();
+    return `<span class="chip web">Remote Web${name ? " (" + escapeHtml(name) + ")" : ""}</span> `;
+  }
+  if (it?.source === "app") return `<span class="chip">Phone</span> `;
+  return "";
+}
+function remoteSendPrefix() {
+  if (NATIVE) return "[Grok Remote]";
+  const name = String(state.clientName || state.pair?.clientName || "").trim();
+  return name ? `[Grok Remote Web · ${name}]` : "[Grok Remote Web]";
 }
 
 function ensureWaiting(label) {
@@ -2082,6 +2176,8 @@ function startTurnClock() {
     if (!state.turn.active || state.view !== "thread") return;
     const tEl = $("turnStatusTime");
     if (tEl) tEl.textContent = fmtElapsed(Date.now() - (state.turn.phaseAt || state.turn.startedAt || Date.now()));
+    const total = $("turnStatusTotal");
+    if (total) total.textContent = fmtElapsed(Date.now() - (state.turn.startedAt || Date.now()));
   }, 200);
 }
 function stopTurnClock() {
@@ -2099,6 +2195,14 @@ function renderTurnStatus() {
   if (!on) return;
   $("turnStatusLabel").textContent = turnStatusLabel();
   $("turnStatusTime").textContent = fmtElapsed(Date.now() - (state.turn.phaseAt || state.turn.startedAt || Date.now()));
+  const total = $("turnStatusTotal");
+  if (total) total.textContent = fmtElapsed(Date.now() - (state.turn.startedAt || Date.now()));
+  const tokens = $("turnStatusTokens");
+  if (tokens) {
+    const used = Number(state.usage?.tokensUsed || 0);
+    tokens.textContent = used > 0 ? Math.floor(used / 1000) + "k" : "";
+  }
+  if (state.view === "thread") setSub(turnStatusLabel());
 }
 function liveCompact() {
   const items = state.items || [];
@@ -2119,7 +2223,10 @@ function turnStatusLabel() {
   const running = (state.items || []).filter(toolStillRunning);
   const edits = running.filter((it) => toolGroupKind(it) === "edit" || it.diff?.length);
   if (edits.length) return "Writing edit (" + edits.length + ")…";
-  if (running.length) return runStatusLabel(running[running.length - 1]);
+  if (running.length) {
+    const it = running[running.length - 1];
+    return String(it.blurb || "").trim() || runStatusLabel(it);
+  }
   if (liveCompact()) return "Compacting...";
   if (state.turn?.phase === "thinking" || currentThinkItem()) return "Thinking...";
   return state.turn?.label || "Waiting for response…";
@@ -2134,12 +2241,20 @@ function resumeTurnFromItems() {
   else if (compact) noteActivity("compact", "Compacting…", compact.startedAt);
   else if (currentThinkItem()) noteActivity("thinking", "Thinking…");
 }
+function adoptLiveTurn(live) {
+  if (!live?.active) return false;
+  state.turn = state.turn || {};
+  const started = Number(live.startedAt) || 0;
+  if (started && (!state.turn.startedAt || started < state.turn.startedAt)) state.turn.startedAt = started;
+  noteActivity(live.phase || "thinking", live.label || "Thinking...");
+  return true;
+}
 function noteActivity(phase, label, at) {
   const now = Date.now();
   if (!state.turn) state.turn = {};
   if (!state.turn.active) {
     state.turn.active = true;
-    state.turn.startedAt = Number(at) || now;
+    if (!state.turn.startedAt) state.turn.startedAt = Number(at) || now;
     startTurnClock();
   }
   if (state.turn.phase !== phase || state.turn.label !== label) {
@@ -2218,43 +2333,40 @@ function absorbText(last, t) {
 function rememberPrompt(text, source) {
   const t = stripRemotePrefix(text).trim();
   if (!t) return;
-  const src = source === "app" ? "app" : "pc";
+  const src = source === "web" ? "web" : source === "app" ? "app" : "pc";
+  const sid = state.sessionId || "";
   state.prompts = state.prompts.filter((p) => p.text !== t);
-  state.prompts.unshift({ text: t, source: src });
+  state.prompts.unshift({ text: t, source: src, clientName: src === "web" ? String(state.clientName || "") : "", sessionId: sid, local: true });
   if (state.prompts.length > 80) state.prompts.length = 80;
 }
 
 function adoptPrompts(incoming) {
-  if (!Array.isArray(incoming) || !incoming.length) return;
-  const byText = new Map();
-  for (const p of [...incoming, ...(state.prompts || [])]) {
-    const text = stripRemotePrefix(p?.text || "").trim();
-    if (!text) continue;
-    const src = p.source === "app" ? "app" : "pc";
-    const prev = byText.get(text);
-    if (!prev || (src === "app" && prev.source !== "app")) {
-      byText.set(text, { text, source: src });
-    }
-  }
+  if (!Array.isArray(incoming)) return;
+  const sid = state.sessionId || "";
   const seen = new Set();
   const out = [];
-  for (const p of incoming) {
+  const push = (p) => {
     const text = stripRemotePrefix(p?.text || "").trim();
-    if (!text || seen.has(text)) continue;
+    if (!text || seen.has(text)) return;
     seen.add(text);
-    out.push(byText.get(text) || { text, source: p.source === "app" ? "app" : "pc" });
-  }
+    out.push({
+      text,
+      source: p.source === "web" ? "web" : p.source === "app" ? "app" : "pc",
+      clientName: p.source === "web" ? (p.clientName || "") : "",
+      sessionId: sid,
+    });
+  };
+  for (const p of incoming) push(p);
   for (const p of state.prompts || []) {
-    const text = stripRemotePrefix(p?.text || "").trim();
-    if (!text || seen.has(text)) continue;
-    seen.add(text);
-    out.push(byText.get(text) || p);
+    if (!p?.local || p.sessionId !== sid) continue;
+    push(p);
   }
   state.prompts = out.slice(0, 80);
 }
 
 function mergeUserText(t) {
-  const source = /^\[Grok Remote\]\s*/i.test(String(t || "")) ? "app" : "pc";
+  const origin = remoteOrigin(t);
+  const source = origin.source;
   const incoming = stripRemotePrefix(t);
   if (!incoming) return;
   const last = lastContentItem();
@@ -2270,7 +2382,7 @@ function mergeUserText(t) {
     last.at = last.at || Date.now();
     return;
   }
-  state.items.push({ kind: "user", text: incoming, source, at: Date.now() });
+  state.items.push({ kind: "user", text: incoming, source, clientName: origin.clientName, at: Date.now() });
   rememberPrompt(incoming, source);
 }
 
@@ -2394,6 +2506,9 @@ function applyUpdate(u, extraId) {
       card.endedAt = Date.now();
       const blurb = descOfClient(u.content);
       if (blurb && !card.blurb) card.blurb = blurb;
+      const images = [];
+      imagesFromContent(u.content, images);
+      if (images.length) card.images = [...new Set([...(card.images || []), ...images])].slice(0, 4);
       const st = String(card.status || "");
       if (state.turn.active && !/complete|success|ok|done|fail|error/i.test(st)) {
         noteActivity("tool", statusLabelForTool(card.title));
@@ -2519,7 +2634,7 @@ function startLive(id) {
     ticks++;
     if (state.view === "thread" && ticks % 4 === 0) void loadMeta(id);
     if (state.view === "thread" && ticks % 2 === 0) void loadPcQueue(id);
-    if (!state.liveOn || ticks % 4 === 0) void pollHistory(id);
+    if (!state.liveOn || ticks % 2 === 0 || state.turn?.active) void pollHistory(id);
   }, 2000);
 }
 
@@ -2541,9 +2656,18 @@ async function pollHistory(id) {
     }
     const lastHist = hist.items[hist.items.length - 1];
     const lastCur = cur[cur.length - 1];
-    const histKey = (lastHist?.kind || "") + ":" + (lastHist?.text || lastHist?.title || "") + ":" + hist.items.length;
-    const curKey = (lastCur?.kind || "") + ":" + (lastCur?.text || lastCur?.title || "") + ":" + cur.length;
-    if (histKey === curKey) return;
+    const lastThink = [...hist.items].reverse().find((it) => it.kind === "think");
+    const curThink = [...cur].reverse().find((it) => it.kind === "think");
+    const histKey = (lastHist?.kind || "") + ":" + (lastHist?.text || lastHist?.title || lastHist?.status || "") + ":" + hist.items.length + ":" + String(lastThink?.text || "");
+    const curKey = (lastCur?.kind || "") + ":" + (lastCur?.text || lastCur?.title || lastCur?.status || "") + ":" + cur.length + ":" + String(curThink?.text || "");
+    if (histKey === curKey) {
+      if (hist.live?.active) {
+        adoptLiveTurn(hist.live);
+      } else if (state.turn?.active && !state.items.some(toolStillRunning)) {
+        endTurn({ notify: false });
+      }
+      return;
+    }
     const histAt = Number(lastHist?.at || lastHist?.startedAt || lastHist?.endedAt) || 0;
     const curAt = Number(lastCur?.at || lastCur?.startedAt || lastCur?.endedAt) || 0;
     if (hist.items.length < cur.length && lastCur && lastCur.kind === "user" && histAt && curAt && histAt < curAt) return;
@@ -2553,17 +2677,19 @@ async function pollHistory(id) {
     })));
     if (Array.isArray(hist.prompts)) adoptPrompts(hist.prompts);
     const newest = hist.items[hist.items.length - 1];
-    const newestAt = Number(newest?.at || newest?.startedAt || newest?.endedAt) || 0;
-    if (newest?.kind === "agent" && state._userTurnAt && newestAt >= state._userTurnAt - 1000) {
-      endTurn({ notify: false });
-      maybeHearReply(id, newest.text);
+    if (hist.live?.active) {
+      adoptLiveTurn(hist.live);
     } else if (newest?.kind === "tool" && (isPlanExitTool(newest.title) || isPlanExitTool(newest.toolKind))) {
       noteActivity("waiting", "Review the plan");
+    } else if (state.turn?.active && !turnStillGoing()) {
+      endTurn({ notify: false });
+      if (newest?.kind === "agent") maybeHearReply(id, newest.text);
     } else {
       resumeTurnFromItems();
     }
     syncPlanBar();
     scheduleRender();
+    void loadWork(id);
   } catch {
     /* ignore */
   }
@@ -3057,6 +3183,8 @@ function normalizeRosterRow(s) {
     modelId: s.modelId || s.current_model_id || null,
     effort: s.effort || s.reasoningEffort || s.reasoning_effort || "",
     planMode: s.planMode || "",
+    permissionMode: s.permissionMode || "",
+    dashboard: !!s.dashboard,
   };
 }
 const USAGE_SEG_OPACITY = [1, 0.75, 0.55, 0.4, 0.28];
@@ -3379,6 +3507,7 @@ async function openSession(id) {
   state._loadingHistory = true;
   state._openedAt = Date.now();
   state.sessionId = id;
+  void showOnPc(id);
   state._jumpSession = id;
   state.jumpUser = null;
   state.jumpErr = null;
@@ -3429,7 +3558,7 @@ async function openSession(id) {
       if (Array.isArray(hist.prompts)) adoptPrompts(hist.prompts);
       if (Array.isArray(hist.todos)) state.todos = hist.todos;
       state.catchUpIndex = findCatchUp(id);
-      resumeTurnFromItems();
+      if (!adoptLiveTurn(hist.live)) resumeTurnFromItems();
       renderThread();
       scrollThreadToEnd(true);
       if (!(state.catchUpIndex >= 0)) markSeen(id);
@@ -3438,6 +3567,7 @@ async function openSession(id) {
     }
     startLive(id);
     void loadMeta(id);
+    void loadWork(id);
     void loadPcQueue(id);
     syncHeader();
     if (!hist?.items?.length) renderThread();
@@ -3485,12 +3615,17 @@ const BUILTIN_CMDS = [
   { name: "recap", description: "Summarize this session", run: true },
   { name: "summarize", description: "Summarize this session", run: true },
   { name: "usage", description: "Context usage", run: "usage" },
-  { name: "session-info", description: "Session details", run: "usage" },
+  { name: "context", description: "Context window", run: "usage" },
+  { name: "dashboard", description: "Session list", run: "dashboard" },
+  { name: "session-info", description: "Session details", run: "info" },
   { name: "view-plan", description: "Show todos", run: "todos" },
   { name: "rename", description: "Rename session", run: "rename" },
   { name: "plan", description: "Plan mode" },
   { name: "auto", description: "Auto-approve safe tools" },
   { name: "always-approve", description: "Skip permission prompts" },
+  { name: "btw", description: "Ask without interrupting", run: "btw" },
+  { name: "loop", description: "Show or cancel a loop", run: "loop" },
+  { name: "goal", description: "Goal status", run: "goal" },
   { name: "model", description: "Switch model" },
   { name: "effort", description: "Reasoning effort" },
 ];
@@ -3508,9 +3643,58 @@ function modeLabel(id) {
   return MODE_OPTS.find((m) => m.id === id)?.label || "Auto";
 }
 function modelLabel(id) {
-  const hit = MODEL_OPTS.find((m) => m.id === id);
-  if (hit) return hit.label.replace(/ ·.*$/, "");
+  const hit = modelChoices().find((m) => m.id === id);
+  if (hit) return String(hit.label).replace(/ ·.*$/, "");
   return id || "Model";
+}
+function modelChoices() {
+  const models = (state.modelOpts && state.modelOpts.length ? state.modelOpts : MODEL_OPTS).slice();
+  if (state.model && !models.some((m) => m.id === state.model)) {
+    models.unshift({ id: state.model, label: state.model });
+  }
+  return models;
+}
+async function refreshModels() {
+  try {
+    const secret = state.pair?.secret || "";
+    const res = await fetch(api("/api/models?secret=" + encodeURIComponent(secret)), { cache: "no-store" });
+    const data = await res.json();
+    if (data?.ok && Array.isArray(data.models) && data.models.length) {
+      state.modelOpts = data.models
+        .map((m) => ({ id: String(m.id || ""), label: String(m.label || m.id || "") }))
+        .filter((m) => m.id);
+      renderChips();
+    }
+  } catch { /* keep the last list */ }
+}
+async function openModelSheet(includeEffort) {
+  hideHist();
+  const title = includeEffort ? "Model and effort" : "Model";
+  openSheet(title, [], includeEffort ? "" : state.model, () => {});
+  $("sheetTitle").textContent = title;
+  $("sheetOpts").innerHTML = `<p class="mute">Loading models…</p>`;
+  const ticket = (state._modelTicket = (state._modelTicket || 0) + 1);
+  await refreshModels();
+  if (state._modelTicket !== ticket) return;
+  if ($("sheet")?.classList.contains("hidden")) return;
+  if ($("sheetTitle")?.textContent !== title) return;
+  const models = modelChoices();
+  const options = includeEffort
+    ? models.map((m) => ({ id: "model:" + m.id, label: m.label })).concat(
+      EFFORT_OPTS.map((id) => ({ id: "effort:" + id, label: "Effort · " + id }))
+    )
+    : models;
+  const current = includeEffort ? "model:" + (state.model || "") : state.model;
+  openSheet(title, options, current, (id) => {
+    if (!includeEffort) {
+      void applyModel(id);
+      return;
+    }
+    const act = frameTapAction(id);
+    if (!act) return;
+    if (act.kind === "effort") void applyEffort(act.value);
+    else void applyModel(act.value);
+  });
 }
 function frameTapAction(id) {
   const raw = String(id || "");
@@ -3525,20 +3709,101 @@ function syncFrameFromRoster() {
   if (row.modelId && row.modelId !== state.model) { state.model = row.modelId; changed = true; }
   if (row.effort && row.effort !== state.effort) { state.effort = row.effort; changed = true; }
   if (row.planMode === "plan" && state.mode !== "plan") { state.mode = "plan"; changed = true; }
-  else if (row.planMode !== "plan" && state.mode === "plan") { state.mode = "auto"; changed = true; }
+  else if (row.permissionMode && state.mode !== "plan") {
+    const mode = normalizeMode(row.permissionMode);
+    if (mode !== state.mode) { state.mode = mode; changed = true; }
+  } else if (row.planMode !== "plan" && state.mode === "plan") { state.mode = "auto"; changed = true; }
   if (changed) renderChips();
 }
 function frameModelLine(modelId, effort, mode) {
-  const name = modelId ? "Grok " + modelLabel(modelId) : "";
+  const label = modelId ? modelLabel(modelId) : "";
+  const name = !modelId ? "" : /^grok-/i.test(String(modelId)) ? "Grok " + label : label;
   const eff = String(effort || "").trim().toLowerCase();
   let line = name;
   if (eff) line = (line ? line + " " : "") + "(" + eff + ")";
   const m = String(mode || "auto");
   if (m === "plan" || m === "always-approve") {
-    const tag = m === "always-approve" ? "approve" : "plan";
+    const tag = m === "always-approve" ? "always-approve" : "plan";
     line = line ? line + " · " + tag : tag;
   }
   return line;
+}
+function fmtK(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v) || v < 0) return "";
+  if (v >= 1000) return Math.floor(v / 1000) + "k";
+  return String(Math.round(v));
+}
+function windowPair(usage) {
+  const used = Number(usage?.tokensUsed);
+  const win = Number(usage?.windowTokens);
+  if (!(used > 0) || !(win > 0)) return "";
+  return fmtK(used) + " / " + fmtK(win);
+}
+function sessionFacts(snap) {
+  const info = snap?.info || state.info || {};
+  const usage = snap?.usage || state.usage || {};
+  const modelId = snap?.modelId || state.model || "";
+  const effort = snap?.effort || state.effort || "";
+  const pair = windowPair(usage);
+  const mode = normalizeMode(snap?.mode || state.mode || "");
+  const modeText = mode === "always-approve" ? "always-approve" : mode === "plan" ? "plan" : mode ? modeLabel(mode) : "";
+  return [
+    ["Folder", info.cwdShort || info.cwd || state.cwd || ""],
+    ["Context", pair],
+    ["Model", modelId ? frameModelLine(modelId, effort, "") : ""],
+    ["Mode", modeText],
+    ["Title", info.title || state.title || ""],
+    ["Directory", info.cwd || state.cwd || ""],
+    ["Session", info.sessionId || state.sessionId || ""],
+    ["Grok", info.grokBuild || ""],
+    ["Auth", info.auth || ""],
+    ["Sandbox", info.sandbox || ""],
+  ].filter((row) => String(row[1] || "").trim());
+}
+function showSessionInfo(snap) {
+  const rows = sessionFacts(snap);
+  const usage = snap?.usage || state.usage || {};
+  const text = rows.map((row) => row[0] + ": " + row[1]).join("\n");
+  openSheet("Session info", [], "", () => {});
+  $("sheetTitle").textContent = "Session info";
+  $("sheetOpts").innerHTML = `<div class="info-rows">${rows.map((row) =>
+    `<button type="button" data-copy="${encodeURIComponent(row[1])}"><span>${escapeHtml(row[0])}</span><strong>${escapeHtml(String(row[1]))}</strong></button>`
+  ).join("")}</div>
+  ${contextBarHtml(usage)}
+  <p class="mute">Tap a row to copy it. Folder, context, and mode match the header on the PC.</p>
+  <button type="button" class="ghost" id="infoCopyAll">Copy all</button>`;
+  $("sheetOpts")?.querySelectorAll(".info-rows button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      let value = btn.getAttribute("data-copy") || "";
+      try { value = decodeURIComponent(value); } catch { /* keep */ }
+      copyText(value);
+    });
+  });
+  $("infoCopyAll")?.addEventListener("click", () => copyText(text));
+  const alwaysOn = /always-approve|bypass/i.test(String(snap?.permissionMode || state.mode || ""));
+  if (alwaysOn) {
+    const off = document.createElement("button");
+    off.type = "button";
+    off.className = "ghost";
+    off.id = "infoAlwaysOff";
+    off.textContent = "Turn off always-allow";
+    $("sheetOpts")?.appendChild(off);
+    off.addEventListener("click", () => {
+      hideSheet();
+      void turnOffAlwaysAllow();
+    });
+  }
+  const revoke = document.createElement("button");
+  revoke.type = "button";
+  revoke.className = "ghost";
+  revoke.id = "infoRevoke";
+  revoke.textContent = "Revoke remembered allows";
+  $("sheetOpts")?.appendChild(revoke);
+  revoke.addEventListener("click", () => {
+    hideSheet();
+    void revokeRememberedAllows();
+  });
 }
 function renderChips() {
   const mode = $("chipMode");
@@ -3559,6 +3824,17 @@ function renderChips() {
   const frameModel = $("frameModel");
   if (frameTitle) frameTitle.textContent = state.title || "";
   if (frameModel) frameModel.textContent = frameModelLine(state.model, state.effort, state.mode);
+  const frameInfo = $("frameInfo");
+  const frameCwd = $("frameCwd");
+  const frameWindow = $("frameWindow");
+  if (frameInfo && frameCwd && frameWindow) {
+    const cwd = state.info?.cwdShort || "";
+    const pair = windowPair(state.usage);
+    const dash = state.info?.dashboard && pair ? " [Dashboard]" : "";
+    frameCwd.textContent = cwd;
+    frameWindow.textContent = pair ? pair + dash : "";
+    frameInfo.hidden = !cwd && !pair;
+  }
   if (usage) {
     const pct = state.usage?.percent;
     usage.textContent = pct != null ? pct + "%" : "Usage";
@@ -3749,10 +4025,27 @@ async function loadMeta(id) {
       api("/api/sessions/" + encodeURIComponent(id) + "/meta?secret=" + encodeURIComponent(secret)),
       { cache: "no-store" }
     ).then((r) => r.json());
-    if (!meta?.ok) return;
-    state.usage = meta.usage || null;
+    if (!meta?.ok) return null;
+    const info = {
+      sessionId: meta.sessionId || id,
+      title: meta.title || "",
+      cwd: meta.cwd || "",
+      cwdShort: meta.cwdShort || "",
+      sandbox: meta.sandbox || "",
+      grokBuild: meta.grokBuild || "",
+      auth: meta.auth || "",
+      dashboard: !!meta.dashboard,
+      live: !!meta.live,
+    };
+    const mode = meta.permissionMode ? normalizeMode(meta.permissionMode) : "";
+    const snap = { info, usage: meta.usage || null, modelId: meta.modelId || "", effort: meta.effort || "", mode };
+    const apply = !state.sessionId || state.sessionId === id;
+    if (!apply) return snap;
+    state.usage = snap.usage;
+    state.info = info;
     if (meta.modelId) state.model = meta.modelId;
     if (meta.effort) state.effort = meta.effort;
+    if (mode) state.mode = mode;
     if (Array.isArray(meta.todos) && meta.todos.length) state.todos = meta.todos;
     if (meta.plan?.awaiting && state._planOpenFor !== id) {
       state._planOpenFor = id;
@@ -3768,8 +4061,9 @@ async function loadMeta(id) {
       hidePlanSheet();
     }
     renderChips();
+    return snap;
   } catch {
-    /* ignore */
+    return null;
   }
 }
 
@@ -3933,7 +4227,7 @@ async function runFork(sessionId) {
     newId = res.sessionId || "";
   } catch (err) {
     setSub("Fork via slash…");
-    await sendSlash("/fork");
+    await sendSlash("/fork --no-worktree");
   }
   await loadRoster();
   if (!newId) {
@@ -3948,7 +4242,18 @@ async function runFork(sessionId) {
   }
 }
 
+function sessionBusy() {
+  return !!(state.turn?.active || state._prompting || liveCompact());
+}
+function compactAlreadyQueued() {
+  if (liveCompact()) return true;
+  return mergedQueue().some((row) => /^\s*\/compact\b/i.test(String(row.text || "")));
+}
 function showCompactSheet() {
+  if (compactAlreadyQueued()) {
+    setSub("A compact is already queued.");
+    return;
+  }
   openSheet("Compact context", [], "", () => {});
   $("sheetTitle").textContent = "Compact context";
   $("sheetOpts").innerHTML = `<p class="mute">Compress this session to free context. Optional: what Grok should keep.</p>
@@ -3964,6 +4269,10 @@ function showCompactSheet() {
 
 async function runCompact(note) {
   if (!state.sessionId) return;
+  if (compactAlreadyQueued()) {
+    setSub("A compact is already queued.");
+    return;
+  }
   rememberPrompt(note ? "/compact " + note : "/compact", "app");
   setSub("Compacting…");
   try {
@@ -3983,6 +4292,10 @@ async function runCompact(note) {
 
 async function showRewindSheet() {
   if (!state.sessionId) return;
+  if (sessionBusy()) {
+    setSub("This session is still busy. Rewind opens after the turn finishes.");
+    return;
+  }
   openSheet("Rewind", [], "", () => {});
   $("sheetTitle").textContent = "Rewind";
   $("sheetOpts").innerHTML = `<p class="mute">Loading turns…</p>`;
@@ -4031,6 +4344,10 @@ function confirmRewind(promptIndex, preview) {
 
 async function runRewind(promptIndex, preview) {
   if (!state.sessionId) return;
+  if (sessionBusy()) {
+    setSub("This session is still busy. Rewind opens after the turn finishes.");
+    return;
+  }
   setSub("Rewinding…");
   try {
     const secret = state.pair?.secret || "";
@@ -4144,7 +4461,7 @@ function openRosterMenu(id) {
     if (action === "rename") openRenameSheet(id, row?.title || "");
     if (action === "fork") confirmFork(id);
     if (action === "info") {
-      void loadMeta(id).then(() => showUsageSheet());
+      void loadMeta(id).then((snap) => showSessionInfo(snap));
     }
     if (action === "copy-title") copyText(row?.title || id);
     if (action === "stop") void cancelSessionTurn(id);
@@ -4289,6 +4606,12 @@ async function sendSlash(cmd) {
 
 async function applyMode(id) {
   const prev = state.mode;
+  if (id === "always-approve" && prev === "always-approve") {
+    state.mode = "ask";
+    renderChips();
+    await sendSlash("/always-approve");
+    return;
+  }
   state.mode = id;
   renderChips();
   const opt = MODE_OPTS.find((m) => m.id === id);
@@ -4316,7 +4639,7 @@ function mergedQueue() {
     origin: "pc",
     id: e.id,
     index: e.index != null ? e.index : i,
-    text: e.text || "",
+    text: stripRemotePrefix(e.text || ""),
     source: e.source || "pc",
     running: !!e.running,
   }));
@@ -4324,7 +4647,7 @@ function mergedQueue() {
     origin: "app",
     id: "local-" + i,
     index: i,
-    text: e.text || "",
+    text: stripRemotePrefix(e.text || ""),
     source: "app",
     images: e.images,
   }));
@@ -4506,7 +4829,7 @@ async function editQueued(row) {
     await cancelQueued(row);
     return;
   }
-  const text = String(row.text || "");
+  const text = stripRemotePrefix(String(row.text || ""));
   try {
     await queueAction("edit", row);
     const ta = $("prompt");
@@ -4654,6 +4977,24 @@ async function sendPrompt(text, opts = {}) {
     return;
   }
   const slash = /^\//.test(text) && !images.length;
+  if (slash && handleLocalSlash(text)) return;
+  if (slash && /^\/rewind\b/i.test(text) && sessionBusy()) {
+    setSub("This session is still busy. Rewind opens after the turn finishes.");
+    return;
+  }
+  if (slash && /^\/compact\b/i.test(text) && compactAlreadyQueued()) {
+    setSub("A compact is already queued.");
+    return;
+  }
+  if (/^\/btw(?:\s+|$)/i.test(text)) {
+    const question = text.replace(/^\/btw\s*/i, "").trim();
+    if (!question) {
+      showBtwSheet();
+      return;
+    }
+    await sendBtw(question);
+    return;
+  }
   const hear = !!(opts.hear || state._hearNextSend);
   state._hearNextSend = false;
   const sid = opts.sessionId || state.sessionId;
@@ -4665,14 +5006,15 @@ async function sendPrompt(text, opts = {}) {
     return;
   }
   const pendingImages = images.slice();
-  if (text && showHere) rememberPrompt(text, "app");
+  if (text && showHere) rememberPrompt(text, NATIVE ? "app" : "web");
   const sentAt = Date.now();
   if (showHere) {
     if (!slash) {
       state.items.push({
         kind: "user",
         text: text || "",
-        source: "app",
+        source: NATIVE ? "app" : "web",
+        clientName: NATIVE ? "" : String(state.clientName || state.pair?.clientName || ""),
         at: sentAt,
         images: pendingImages.map((img) => img.dataUrl).filter(Boolean).slice(0, 4),
       });
@@ -4687,7 +5029,8 @@ async function sendPrompt(text, opts = {}) {
   }
   state._prompting = true;
   try {
-    const outbound = slash ? text : (text.startsWith("[Grok Remote]") ? text : (text ? `[Grok Remote] ${text}` : "[Grok Remote]"));
+    const tag = remoteSendPrefix();
+    const outbound = slash ? text : (text.startsWith("[Grok Remote]") ? text : (text ? `${tag} ${text}` : tag));
     const prompt = promptParts(outbound, slash ? [] : pendingImages);
     const secret = state.pair?.secret || "";
     const httpRes = await fetch(
@@ -4697,6 +5040,7 @@ async function sendPrompt(text, opts = {}) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           text: outbound,
+          client: NATIVE ? "phone" : "web",
           images: slash ? [] : pendingImages.map((img) => ({ b64: img.b64, mime: img.mime || "image/png" })),
         }),
       }
@@ -4713,6 +5057,10 @@ async function sendPrompt(text, opts = {}) {
         startLive(sid);
         void pollHistory(sid);
         syncHeader();
+      }
+      if (showHere && !slash && !data.queued) {
+        const echoed = data.landed || await waitForPcEcho(sid, text, 8000);
+        if (!echoed) markUnsent(text, sentAt);
       }
       return;
     }
@@ -4770,21 +5118,37 @@ async function cancelSessionTurn(sessionId) {
   if (sessionId === state.sessionId) setSub("Stopped");
 }
 
+async function showOnPc(id) {
+  if (!id) return;
+  try {
+    const secret = state.pair?.secret || "";
+    const res = await fetch(
+      api("/api/sessions/" + encodeURIComponent(id) + "/show?secret=" + encodeURIComponent(secret)),
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }
+    ).then((r) => r.json());
+    if (state.sessionId !== id || !res?.ok || res.skipped) return;
+    if (res.launched) setSub("Opened on the PC");
+    else if (res.focused) setSub("Brought up on the PC");
+  } catch {
+    /* the chat still opens on the phone */
+  }
+}
+
 async function startNew() {
   const cwd = $("newCwd").value.trim() || state.pair?.cwd;
   const text = $("newPrompt").value.trim();
-  setSub("Creating session…");
-  const acp = await ensureAcp();
-  const session = await acp.request("session/new", { cwd, mcpServers: [] }, 60000);
-  const id = extractSessionId(session, null);
-  state.sessionId = id;
-  state.title = "New session";
-  state.cwd = cwd;
-  state.items = [];
-  showView("thread");
-  startLive(id);
-  if (text) await sendPrompt(text);
-  else setSub("New session · live");
+  setSub("Opening on the PC…");
+  const secret = state.pair?.secret || "";
+  const res = await fetch(api("/api/sessions/launch?secret=" + encodeURIComponent(secret)), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cwd, prompt: text }),
+  }).then((r) => r.json());
+  if (!res?.ok || !res.sessionId) throw new Error(res?.error || "Could not open the chat on the PC");
+  $("newPrompt").value = "";
+  await loadRoster();
+  await openSession(res.sessionId);
+  if (res.launched) setSub("Opened on the PC");
 }
 
 function wireAcp(acp) {
@@ -5147,6 +5511,11 @@ function showLock(on) {
   }
 }
 function maybeShowLock() {
+  if (isDesk()) {
+    state.unlocked = true;
+    showLock(false);
+    return;
+  }
   if (!pinConfigured()) {
     state.unlocked = true;
     showLock(false);
@@ -5312,6 +5681,7 @@ async function connect() {
     const pair = await pairRes.json();
     if (!pair.ws || !pair.secret) throw new Error("pair payload missing ws/secret");
     state.pair = pair;
+    state.clientName = pair.clientName || "";
     $("newCwd").value = pair.cwd || "";
     $("connInfo").textContent = `${pair.http}\nACP ${String(pair.ws).replace(/server-key=.*/, "server-key=…")}`;
     startAccountUsagePoll();
@@ -5533,7 +5903,7 @@ async function checkForAppUpdate() {
     if (data.grokBuild) setSplashVersions(data);
     const newer = compareSemver(data.latestVersion, APP_VERSION) > 0;
     const belowMin = compareSemver(APP_VERSION, data.minVersion || "0") < 0;
-    if (!newer && !belowMin) {
+    if (isDesk() || (!newer && !belowMin)) {
       hideUpdateBanner();
     } else {
       if (belowMin || data.forceUpdate) data.forceUpdate = true;
@@ -5969,11 +6339,16 @@ function bindUi() {
     if (el) chromeWatch.observe(el, { attributes: true, attributeFilter: ["class"] });
   });
   $("acctUsageBtn")?.addEventListener("click", () => {
+    if (isDesk()) {
+      $("usageCard")?.scrollIntoView({ block: "nearest" });
+      return;
+    }
     if (state.view !== "roster") showView("roster");
   });
   $("btnBack").addEventListener("click", () => { goBack(); });
   $("btnSettings").addEventListener("click", () => {
-    showView(state.view === "settings" ? "roster" : "settings");
+    if (state.view === "settings") showView(isDesk() && state.sessionId ? "thread" : "roster");
+    else showView("settings");
     if (state.view === "settings") { checkForAppUpdate(); loadChangelog(); }
   });
   $("btnNew").addEventListener("click", () => showView("new"));
@@ -6006,12 +6381,51 @@ function bindUi() {
     $("prompt").value = "";
     sendPrompt(text);
   });
-  $("prompt").addEventListener("input", () => { saveDraft(); void onPromptAtSuggest(); });
+  $("prompt").addEventListener("input", () => {
+    state._histWalk = null;
+    saveDraft();
+    void onPromptAtSuggest();
+    syncSlashFromPrompt();
+  });
   $("prompt").addEventListener("keydown", (e) => {
+    const slashOpen = $("slashList") && !$("slashList").classList.contains("hidden");
+    if (slashOpen && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      e.preventDefault();
+      moveSlashHighlight(e.key === "ArrowDown" ? 1 : -1);
+      return;
+    }
+    if (slashOpen && e.key === "Enter" && !e.shiftKey) {
+      const pick = $("slashList").querySelector("button.on") || $("slashList").querySelector("button");
+      if (pick) {
+        e.preventDefault();
+        pickSlashCommand(pick.getAttribute("data-name"));
+        return;
+      }
+    }
+    if (isDesk() && e.key === "ArrowUp" && !e.shiftKey && !slashOpen && (!$("prompt").value || state._histWalk != null)) {
+      e.preventDefault();
+      if (state._histWalk == null) state._histDraft = $("prompt").value;
+      stepPromptHistory(-1);
+      return;
+    }
+    if (isDesk() && e.key === "ArrowDown" && !e.shiftKey && state._histWalk != null && !slashOpen) {
+      e.preventDefault();
+      stepPromptHistory(1);
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       $("composer").requestSubmit();
     }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (closeDesktopPanels()) e.preventDefault();
+  });
+  DESK_MQ.addEventListener("change", () => {
+    syncDeskClass();
+    showView(state.view || "roster");
+    if (isDesk()) maybeShowLock();
   });
   $("thread")?.addEventListener("scroll", onThreadScroll, { passive: true });
   $("thread")?.addEventListener("touchstart", () => { state._ignoreScroll = false; }, { passive: true });
@@ -6119,39 +6533,11 @@ function bindUi() {
     hideSheet();
     $("atList")?.classList.add("hidden");
     const box = $("slashList");
-    const fromAcp = (state.commands || []).map((c) => ({ name: c.name, description: c.description || "" }));
-    const names = new Set(fromAcp.map((c) => c.name));
-    for (const bcmd of BUILTIN_CMDS) {
-      if (!names.has(bcmd.name)) fromAcp.push(bcmd);
-    }
-    const cmds = fromAcp.length ? fromAcp : BUILTIN_CMDS;
-    box.classList.toggle("hidden");
-    box.innerHTML = cmds.map((c) => `<button type="button" data-name="${escapeHtml(c.name)}">/${escapeHtml(c.name)} — ${escapeHtml(c.description || "")}</button>`).join("");
-    box.querySelectorAll("button").forEach((b) => {
-      b.addEventListener("click", () => {
-        const name = b.getAttribute("data-name");
-        const builtin = BUILTIN_CMDS.find((c) => c.name === name);
-        const run = builtin?.run || "";
-        const confirmMsg = builtin?.confirm || "";
-        box.classList.add("hidden");
-        if (run === "usage") { void loadMeta(state.sessionId).then(showUsageSheet); return; }
-        if (run === "todos") { showTodosSheet(); return; }
-        if (run === "rewind") { void showRewindSheet(); return; }
-        if (run === "compact") { showCompactSheet(); return; }
-        if (run === "fork") { confirmFork(); return; }
-        if (run === "export") { showExportSheet(); return; }
-        if (run === "copy") { copyText(lastAgentItem()?.text || ""); return; }
-        if (run === "remember") { showRememberSheet(); return; }
-        if (run === "rename") { openRenameSheet(state.sessionId, state.title || ""); return; }
-        if (run === true || run === "true") {
-          if (confirmMsg && !window.confirm(confirmMsg)) return;
-          void sendSlash("/" + name);
-          return;
-        }
-        $("prompt").value = "/" + name + " ";
-        $("prompt").focus();
-      });
-    });
+    const opening = box.classList.contains("hidden");
+    state._slashIdx = 0;
+    state._slashTyped = false;
+    renderSlashMenu("", opening);
+    if (!opening) box.classList.add("hidden");
   });
   $("btnHistory")?.addEventListener("click", () => {
     $("slashList").classList.add("hidden");
@@ -6190,25 +6576,12 @@ function bindUi() {
     if (!state.sessionId) return;
     openRenameSheet(state.sessionId, state.title || "");
   });
-  $("frameModel")?.addEventListener("click", () => {
+  $("frameModel")?.addEventListener("click", () => { void openModelSheet(true); });
+  $("frameInfo")?.addEventListener("click", () => {
     hideHist();
-    const models = MODEL_OPTS.map((m) => ({ id: "model:" + m.id, label: m.label }));
-    const efforts = EFFORT_OPTS.map((id) => ({ id: "effort:" + id, label: "Effort · " + id }));
-    openSheet("Model and effort", [...models, ...efforts], "model:" + (state.model || ""), (id) => {
-      const act = frameTapAction(id);
-      if (!act) return;
-      if (act.kind === "effort") void applyEffort(act.value);
-      else void applyModel(act.value);
-    });
+    void loadMeta(state.sessionId).then((snap) => showSessionInfo(snap));
   });
-  $("chipModel")?.addEventListener("click", () => {
-    hideHist();
-    const models = MODEL_OPTS.slice();
-    if (state.model && !models.some((m) => m.id === state.model)) {
-      models.unshift({ id: state.model, label: state.model });
-    }
-    openSheet("Model", models, state.model, (id) => { void applyModel(id); });
-  });
+  $("chipModel")?.addEventListener("click", () => { void openModelSheet(false); });
   $("chipEffort")?.addEventListener("click", () => {
     hideHist();
     openSheet("Effort", EFFORT_OPTS.map((id) => ({ id, label: id })), state.effort, (id) => { void applyEffort(id); });
@@ -6319,6 +6692,363 @@ function bindUi() {
   });
 }
 
+function slashCommandList() {
+  const fromAcp = (state.commands || []).map((c) => ({ name: c.name, description: c.description || "" }));
+  const names = new Set(fromAcp.map((c) => c.name));
+  for (const bcmd of BUILTIN_CMDS) {
+    if (!names.has(bcmd.name)) fromAcp.push(bcmd);
+  }
+  return fromAcp.length ? fromAcp : BUILTIN_CMDS.slice();
+}
+function showDashboardList() {
+  if (isDesk()) {
+    $("search")?.focus();
+    setSub("Session list");
+    return;
+  }
+  showView("roster");
+}
+function handleLocalSlash(text) {
+  const m = String(text || "").trim().match(/^\/([a-z0-9-]+)\s*$/i);
+  if (!m) return false;
+  const name = m[1].toLowerCase();
+  if (name === "context" || name === "usage" || name === "cost") {
+    void loadMeta(state.sessionId).then(showUsageSheet);
+    return true;
+  }
+  if (name === "dashboard" || name === "sessions" || name === "agents-dashboard") {
+    showDashboardList();
+    return true;
+  }
+  if (name === "btw") {
+    showBtwSheet();
+    return true;
+  }
+  if (name === "loop" || name === "goal") {
+    void loadWork(state.sessionId).then(() => renderChatWork(true));
+    return true;
+  }
+  return false;
+}
+
+async function loadWork(id) {
+  if (!id) return null;
+  try {
+    const secret = state.pair?.secret || "";
+    const work = await fetch(
+      api("/api/sessions/" + encodeURIComponent(id) + "/work?secret=" + encodeURIComponent(secret)),
+      { cache: "no-store" }
+    ).then((r) => r.json());
+    if (state.sessionId === id) {
+      state.work = work;
+      renderChatWork();
+    }
+    return work;
+  } catch {
+    return null;
+  }
+}
+
+function renderChatWork(force) {
+  const box = $("chatWork");
+  if (!box) return;
+  const work = state.work || {};
+  const lines = [];
+  for (const sub of work.subagents || []) {
+    lines.push(`<p class="work-line">Subagent · ${escapeHtml(sub.title || "running")}</p>`);
+  }
+  for (const task of work.tasks || []) {
+    lines.push(`<p class="work-line">Background · ${escapeHtml(task.title || "command")}</p>`);
+  }
+  for (const flow of work.workflows || []) {
+    lines.push(`<p class="work-line">Workflow Execute · ${escapeHtml(flow.title || "run")}</p>`);
+  }
+  for (const loop of work.loops || []) {
+    const when = loop.nextFireAt ? " · next " + escapeHtml(String(loop.nextFireAt)) : "";
+    lines.push(`<p class="work-line">Loop ${escapeHtml(loop.id || "")}${when}${loop.prompt ? " · " + escapeHtml(loop.prompt) : ""} <button type="button" class="ghost loop-cancel" data-id="${escapeHtml(loop.id || "")}">Cancel</button></p>`);
+  }
+  if (work.goal) {
+    lines.push(`<p class="work-line">Goal ${escapeHtml(work.goal.status || "")}${work.goal.objective ? " · " + escapeHtml(work.goal.objective) : ""}</p>`);
+  }
+  if (!lines.length && !force) {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+    return;
+  }
+  const goalStatus = String(work.goal?.status || "").toLowerCase();
+  const actions = [];
+  if (work.goal) {
+    if (/pause/.test(goalStatus)) actions.push(`<button type="button" class="ghost" id="goalResume">Resume goal</button>`);
+    else actions.push(`<button type="button" class="ghost" id="goalPause">Pause goal</button>`);
+    actions.push(`<button type="button" class="ghost" id="goalStatus">Goal status</button>`);
+  } else if (force) {
+    actions.push(`<button type="button" class="ghost" id="goalStatus">Goal status</button>`);
+    lines.push(`<p class="work-line">No loop or goal is stored for this chat.</p>`);
+  }
+  box.innerHTML = lines.join("") + (actions.length ? `<div class="work-actions">${actions.join("")}</div>` : "");
+  box.classList.remove("hidden");
+  box.querySelectorAll(".loop-cancel").forEach((btn) => {
+    btn.addEventListener("click", () => { void cancelLoop(btn.getAttribute("data-id")); });
+  });
+  $("goalPause")?.addEventListener("click", () => { void goalAction("pause"); });
+  $("goalResume")?.addEventListener("click", () => { void goalAction("resume"); });
+  $("goalStatus")?.addEventListener("click", () => { void goalAction("status"); });
+}
+
+function showBtwSheet() {
+  openSheet("Side question", [], "", () => {});
+  $("sheetTitle").textContent = "Side question";
+  $("sheetOpts").innerHTML = `<p class="mute">This asks without interrupting the current turn. The answer stays in its own panel.</p>
+    <input id="btwQuestion" type="text" placeholder="also check the error handling" />
+    <button type="button" class="primary" id="btwGo">Ask</button>`;
+  $("btwGo")?.addEventListener("click", () => {
+    const question = $("btwQuestion")?.value.trim() || "";
+    hideSheet();
+    if (question) void sendBtw(question);
+  });
+  $("btwQuestion")?.focus();
+}
+
+async function sendBtw(question) {
+  const sid = state.sessionId;
+  if (!sid || !question) return;
+  const card = $("btwCard");
+  if (card) {
+    card.classList.remove("hidden");
+    card.innerHTML = `<p>Side question · ${escapeHtml(question)}</p><p class="mute">Waiting for the answer on the PC.</p>`;
+  }
+  try {
+    const secret = state.pair?.secret || "";
+    const res = await fetch(
+      api("/api/sessions/" + encodeURIComponent(sid) + "/btw?secret=" + encodeURIComponent(secret)),
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: question }) }
+    ).then((r) => r.json());
+    if (!res.ok) throw new Error(res.error || "side question failed");
+    setSub("Side question sent");
+    void watchBtwAnswer(sid, question);
+  } catch (err) {
+    if (card) card.innerHTML = `<p>Side question failed: ${escapeHtml(err.message)}</p>`;
+  }
+}
+
+async function watchBtwAnswer(sessionId, question) {
+  const card = $("btwCard");
+  const before = new Set((state.sessions || []).map((s) => s.sessionId));
+  const t0 = Date.now();
+  while (Date.now() - t0 < 45000 && state.sessionId === sessionId) {
+    await new Promise((r) => setTimeout(r, 1500));
+    await loadRoster();
+    const created = (state.sessions || []).find((s) => !before.has(s.sessionId));
+    if (!created) continue;
+    try {
+      const secret = state.pair?.secret || "";
+      const hist = await fetch(
+        api("/api/sessions/" + encodeURIComponent(created.sessionId) + "/history?secret=" + encodeURIComponent(secret)),
+        { cache: "no-store" }
+      ).then((r) => r.json());
+      const answer = [...(hist.items || [])].reverse().find((it) => it.kind === "agent" && it.text);
+      if (answer && card) {
+        card.innerHTML = `<p>Side question · ${escapeHtml(question)}</p><div class="md">${renderMarkdown(answer.text)}</div>`;
+        return;
+      }
+    } catch { /* keep waiting */ }
+  }
+  if (card && state.sessionId === sessionId) {
+    card.innerHTML = `<p>Side question · ${escapeHtml(question)}</p><p class="mute">The answer is on the PC. It is not part of this turn.</p>`;
+  }
+}
+
+async function goalAction(action) {
+  const sid = state.sessionId;
+  if (!sid) return;
+  try {
+    const secret = state.pair?.secret || "";
+    const res = await fetch(
+      api("/api/sessions/" + encodeURIComponent(sid) + "/goal?secret=" + encodeURIComponent(secret)),
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) }
+    ).then((r) => r.json());
+    if (!res.ok) throw new Error(res.error || "goal command failed");
+    setSub("Goal " + action);
+    void loadWork(sid);
+  } catch (err) {
+    setSub("Goal failed: " + err.message);
+  }
+}
+
+async function cancelLoop(id) {
+  const sid = state.sessionId;
+  if (!sid || !id) return;
+  try {
+    const secret = state.pair?.secret || "";
+    const res = await fetch(
+      api("/api/sessions/" + encodeURIComponent(sid) + "/loop?secret=" + encodeURIComponent(secret)),
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) }
+    ).then((r) => r.json());
+    if (!res.ok) throw new Error(res.error || "cancel failed");
+    setSub("Loop cancelled");
+    void loadWork(sid);
+  } catch (err) {
+    setSub("Loop cancel failed: " + err.message);
+  }
+}
+
+function markUnsent(text, sentAt) {
+  const needle = String(text || "").trim();
+  const item = [...state.items].reverse().find((it) => it.kind === "user" && String(it.text || "").trim() === needle && (!sentAt || Math.abs((it.at || 0) - sentAt) < 20000));
+  if (item) item.unsent = true;
+  const box = $("prompt");
+  if (box && !box.value.trim()) box.value = needle;
+  setSub("Unsent");
+  renderThread();
+}
+
+async function turnOffAlwaysAllow() {
+  if (state.mode !== "always-approve") {
+    setSub("Always-allow is already off");
+    return;
+  }
+  await applyMode("always-approve");
+}
+
+async function revokeRememberedAllows() {
+  const sid = state.sessionId;
+  if (!sid) return;
+  try {
+    const secret = state.pair?.secret || "";
+    const res = await fetch(
+      api("/api/sessions/" + encodeURIComponent(sid) + "/permissions?secret=" + encodeURIComponent(secret)),
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "revoke" }) }
+    ).then((r) => r.json());
+    if (!res.ok) throw new Error(res.error || "revoke failed");
+    setSub(res.removed?.length ? "Remembered allows revoked" : "No remembered allows");
+  } catch (err) {
+    setSub("Revoke failed: " + err.message);
+  }
+}
+function pickSlashCommand(name) {
+  const box = $("slashList");
+  box?.classList.add("hidden");
+  state._slashTyped = false;
+  if (/^\/[^\s]*$/.test($("prompt")?.value || "")) $("prompt").value = "";
+  const builtin = BUILTIN_CMDS.find((c) => c.name === name);
+  const run = builtin?.run || "";
+  const confirmMsg = builtin?.confirm || "";
+  if (run === "usage") { void loadMeta(state.sessionId).then(showUsageSheet); return; }
+  if (run === "info") { void loadMeta(state.sessionId).then((snap) => showSessionInfo(snap)); return; }
+  if (run === "todos") { showTodosSheet(); return; }
+  if (run === "rewind") { void showRewindSheet(); return; }
+  if (run === "compact") { showCompactSheet(); return; }
+  if (run === "fork") { confirmFork(); return; }
+  if (run === "export") { showExportSheet(); return; }
+  if (run === "copy") { copyText(lastAgentItem()?.text || ""); return; }
+  if (run === "remember") { showRememberSheet(); return; }
+  if (run === "rename") { openRenameSheet(state.sessionId, state.title || ""); return; }
+  if (run === "btw") { showBtwSheet(); return; }
+  if (run === "loop" || run === "goal") { void loadWork(state.sessionId).then(() => renderChatWork(true)); return; }
+  if (run === "dashboard") { showDashboardList(); return; }
+  if (run === true || run === "true") {
+    if (confirmMsg && !window.confirm(confirmMsg)) return;
+    void sendSlash("/" + name);
+    return;
+  }
+  $("prompt").value = "/" + name + " ";
+  $("prompt").focus();
+}
+function renderSlashMenu(filter, open) {
+  const box = $("slashList");
+  if (!box) return;
+  const q = String(filter || "").replace(/^\//, "").toLowerCase();
+  const cmds = slashCommandList().filter((c) => !q || String(c.name || "").toLowerCase().includes(q));
+  if (!cmds.length) {
+    box.classList.add("hidden");
+    state._slashIdx = 0;
+    return;
+  }
+  if (state._slashIdx == null || state._slashIdx >= cmds.length) state._slashIdx = 0;
+  box.innerHTML = cmds.map((c, i) => `<button type="button" data-name="${escapeHtml(c.name)}" class="${i === state._slashIdx ? "on" : ""}">/${escapeHtml(c.name)} — ${escapeHtml(c.description || "")}</button>`).join("");
+  box.querySelectorAll("button").forEach((b) => {
+    b.addEventListener("click", () => pickSlashCommand(b.getAttribute("data-name")));
+  });
+  if (open) box.classList.remove("hidden");
+}
+function syncSlashFromPrompt() {
+  if (!isDesk()) return;
+  const text = $("prompt")?.value || "";
+  if (!/^\/[^\s]*$/.test(text)) {
+    if (state._slashTyped) {
+      $("slashList")?.classList.add("hidden");
+      state._slashTyped = false;
+    }
+    return;
+  }
+  hideHist();
+  $("atList")?.classList.add("hidden");
+  state._slashTyped = true;
+  state._slashIdx = 0;
+  renderSlashMenu(text, true);
+}
+function stepPromptHistory(dir) {
+  const rows = state.prompts || [];
+  if (!rows.length) return;
+  if (state._histWalk == null) {
+    if (dir > 0) return;
+    state._histWalk = 0;
+  } else {
+    state._histWalk += dir < 0 ? 1 : -1;
+  }
+  if (state._histWalk < 0) state._histWalk = 0;
+  if (state._histWalk >= rows.length) {
+    state._histWalk = null;
+    $("prompt").value = state._histDraft || "";
+    return;
+  }
+  $("prompt").value = rows[state._histWalk].text || "";
+}
+function moveSlashHighlight(dir) {
+  const box = $("slashList");
+  if (!box || box.classList.contains("hidden")) return false;
+  const buttons = [...box.querySelectorAll("button")];
+  if (!buttons.length) return false;
+  state._slashIdx = (Number(state._slashIdx) || 0) + dir;
+  if (state._slashIdx < 0) state._slashIdx = buttons.length - 1;
+  if (state._slashIdx >= buttons.length) state._slashIdx = 0;
+  buttons.forEach((b, i) => b.classList.toggle("on", i === state._slashIdx));
+  buttons[state._slashIdx]?.scrollIntoView({ block: "nearest" });
+  return true;
+}
+function closeDesktopPanels() {
+  const photo = $("photoView");
+  if (photo && !photo.classList.contains("hidden")) {
+    photo.classList.add("hidden");
+    return true;
+  }
+  if ($("sheet") && !$("sheet").classList.contains("hidden")) {
+    hideSheet({ cancel: true });
+    return true;
+  }
+  if ($("planSheet") && !$("planSheet").classList.contains("hidden")) {
+    hidePlanSheet();
+    return true;
+  }
+  if ($("findBar") && !$("findBar").classList.contains("hidden")) {
+    hideFind();
+    return true;
+  }
+  const open = ["slashList", "atList", "histList"].some((id) => {
+    const el = $(id);
+    return el && !el.classList.contains("hidden");
+  });
+  if (open) {
+    hidePopovers();
+    state._slashTyped = false;
+    return true;
+  }
+  if (isDesk() && (state.view === "settings" || state.view === "new")) {
+    showView(state.sessionId ? "thread" : "roster");
+    return true;
+  }
+  return false;
+}
 function hideHist() {
   $("histList")?.classList.add("hidden");
 }
@@ -6341,8 +7071,8 @@ function toggleHist() {
     return;
   }
   box.innerHTML = rows.map((p, i) => {
-    const src = p.source === "app" ? "app" : "pc";
-    const label = src === "app" ? "App" : "PC";
+    const src = p.source === "web" ? "web" : p.source === "app" ? "app" : "pc";
+    const label = src === "web" ? (p.clientName ? "Remote Web (" + p.clientName + ")" : "Remote Web") : src === "app" ? "Phone" : "PC";
     return `<button type="button" data-i="${i}"><span class="src ${src}">${label}</span><span class="hist-text">${escapeHtml(p.text)}</span></button>`;
   }).join("");
   box.querySelectorAll("button").forEach((b) => {
@@ -6494,6 +7224,7 @@ if (window.Capacitor?.Plugins?.App) {
   });
 }
 
+syncDeskClass();
 bindUi();
 boot().catch((err) => {
   setSub("Connect failed: " + err.message);
